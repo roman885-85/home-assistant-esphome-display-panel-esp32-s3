@@ -1,0 +1,10 @@
+{
+  "domain": "panel_tunnel",
+  "name": "Панель: віддалене підключення",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/roman885-85/home-assistant-esphome-display-panel-esp32-s3",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "2.4.2"
+}

@@ -1,0 +1,7 @@
+{#- Власне споживання інвертора в режимі від батареї: розряд мінус навантаження, Вт; межі 0–500. -#}
+{%- set mode = states('sensor.anenji_4200_protocol_1_operating_mode') -%}
+{%- set p = states('sensor.inv_battery_power') | float(0) -%}
+{%- set l = states('sensor.inverter_load_power') -%}
+{%- if mode == 'Off-Grid' and is_number(l) and p < 0 -%}{%- set c = (-p - l | float) | round(0) | int -%}
+{%- if 0 <= c <= 500 -%}{{ c }}{%- elif c < 0 -%}0{%- else -%}{{ none }}{%- endif -%}
+{%- else -%}{{ none }}{%- endif -%}

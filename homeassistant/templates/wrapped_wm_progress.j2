@@ -1,0 +1,9 @@
+{#- Обгортка (HA 2026.9 не приймає «none» від числового шаблону): значення — як у wm_progress.j2, «немає значення» — через доступність (avail/wm_progress.j2). -#}
+{%- set v -%}
+{#- Скільки виконано, % — за часом початку і закінчення програми. -#}
+{%- set s = states('sensor.washing_machine_start_time') -%}
+{%- set e = states('sensor.washing_machine_end_time') -%}
+{%- if is_state('binary_sensor.washing_machine_status', 'on') and as_datetime(s) and as_datetime(e) and as_timestamp(e) > as_timestamp(s) -%}
+{{ [[((now().timestamp() - as_timestamp(s)) / (as_timestamp(e) - as_timestamp(s)) * 100) | round(0), 0] | max, 100] | min | int }}
+{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{%- set v = v | trim -%}{{ v if v not in ['None', 'none', '', 'unknown', 'unavailable'] else 0 }}

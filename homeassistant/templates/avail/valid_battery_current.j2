@@ -1,0 +1,10 @@
+{#- Доступність для sensor.inv_battery_current: той самий розрахунок дав значення (є BMS або показ інвертора). Файл створює tools/mk_battery_templates.py. -#}
+{%- macro cur(b, p, u, raw, mode, grid) -%}
+{%- if is_number(b) and -250 <= b | float <= 150 -%}{{ (b | float) | round(1) }}
+{%- elif is_number(p) and is_number(u) and u | float > 15 -%}{{ (p | float / u | float) | round(1) }}
+{%- elif is_number(raw) and -250 <= raw | float <= 150 -%}
+{%- set i = raw | float -%}
+{%- if grid and mode != 'Off-Grid' and -3.0 < i < 0 -%}0.0{%- else -%}{{ i }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+{{ (cur(states('sensor.jk_bms_current'), states('sensor.inv_battery_power'), states('sensor.inv_battery_voltage'), states('sensor.anenji_4200_protocol_1_battery_current'), states('sensor.anenji_4200_protocol_1_operating_mode'), is_state('binary_sensor.grid_available', 'on')) | trim) != '' }}

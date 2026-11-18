@@ -1,0 +1,3 @@
+{#- Доступність для sensor.grid_import_power: автомат на зв'язку (його потужність — число) або мережі немає (тоді
+    автомат без живлення, а з мережі — 0 Вт). -#}
+{{ is_number(states('sensor.breaker_power')) or is_state('binary_sensor.grid_available', 'off') }}

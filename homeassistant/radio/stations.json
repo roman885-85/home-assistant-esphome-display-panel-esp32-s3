@@ -1,0 +1,837 @@
+[
+ {
+  "name": "Українське радіо",
+  "url": "http://radio.nrcu.gov.ua:8000/ur1-mp3",
+  "via": "direct",
+  "aliases": [
+   "украинское радио",
+   "перший канал радіо"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Радіо Промінь",
+  "url": "http://radio.nrcu.gov.ua:8000/ur2-mp3",
+  "via": "direct",
+  "aliases": [
+   "проминь",
+   "луч"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Радіо Культура",
+  "url": "http://radio.nrcu.gov.ua:8000/ur3-mp3",
+  "via": "direct",
+  "aliases": [
+   "культура"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Radio Ukraine Int.",
+  "url": "http://radio.nrcu.gov.ua:8000/ur4-mp3",
+  "via": "direct",
+  "aliases": [
+   "украина интернешнл",
+   "ukraine international",
+   "радио украина"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Українське радіо: Казки",
+  "url": "http://radio.ukr.radio:8000/urkazka-mp3",
+  "via": "direct",
+  "aliases": [
+   "казки",
+   "сказки"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Армія FM",
+  "url": "http://212.26.132.129:8000/ArmyFM",
+  "via": "direct",
+  "aliases": [
+   "армия фм"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Громадське радіо",
+  "url": "http://91.218.212.67:8000/stream",
+  "via": "direct",
+  "aliases": [
+   "громадское",
+   "общественное радио"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Радіо НВ",
+  "url": "http://91.218.212.84:8000/radionv.mp3",
+  "via": "direct",
+  "aliases": [
+   "эн вэ",
+   "ен ве",
+   "нв"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Єдині новини",
+  "url": "https://online-news.radioplayer.ua/RadioNews",
+  "via": "direct",
+  "aliases": [
+   "единые новости",
+   "новини",
+   "новости"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 64
+ },
+ {
+  "name": "Хіт FM",
+  "url": "http://online.hitfm.ua/HitFM",
+  "via": "direct",
+  "aliases": [
+   "хит фм",
+   "хит"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Хіт FM Українські хіти",
+  "url": "http://online.hitfm.ua/HitFM_Ukr",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Хіт FM Найбільші хіти",
+  "url": "http://online.hitfm.ua/HitFM_Best",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Kiss FM",
+  "url": "http://online.kissfm.ua/KissFM",
+  "via": "direct",
+  "aliases": [
+   "кисс",
+   "кис фм"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Kiss FM Ukrainian",
+  "url": "https://online.kissfm.ua/KissFM_Ukr",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Kiss FM Deep",
+  "url": "https://online.kissfm.ua/KissFM_Deep",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio ROKS",
+  "url": "http://online.radioroks.ua/RadioROKS",
+  "via": "direct",
+  "aliases": [
+   "рокс",
+   "радио рокс"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio ROKS Ballads",
+  "url": "http://online.radioroks.ua/RadioROKS_Ballads",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio ROKS Classic Rock",
+  "url": "http://online.radioroks.ua/RadioROKS_ClassicRock",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio ROKS Новий рок",
+  "url": "http://online.radioroks.ua/RadioROKS_NewRock",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Наше Радіо",
+  "url": "http://online.nasheradio.ua/NasheRadio",
+  "via": "direct",
+  "aliases": [
+   "наше"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Мелодія FM",
+  "url": "http://online.melodiafm.ua/MelodiaFM",
+  "via": "direct",
+  "aliases": [
+   "мелодия"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Мелодія FM Disco",
+  "url": "https://online.melodiafm.ua/MelodiaFM_Disco",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Люкс FM",
+  "url": "http://lux.radio.tvstitch.com/kyiv/lux_adv_sd",
+  "via": "ha",
+  "aliases": [
+   "люкс"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Люкс FM Українські хіти",
+  "url": "https://lux.radio.tvstitch.com/ukrayinski-hiti-sd",
+  "via": "ha",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Люкс FM Золоті хіти",
+  "url": "https://lux.radio.tvstitch.com/zoloti-hiti-sd",
+  "via": "ha",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Радіо Максимум",
+  "url": "http://lux.radio.tvstitch.com/kyiv/max_adv_sd",
+  "via": "ha",
+  "aliases": [
+   "максимум"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Радіо Nostalgie",
+  "url": "http://lux.radio.tvstitch.com/kyiv/nst_adv_sd",
+  "via": "ha",
+  "aliases": [
+   "ностальжи",
+   "ностальжі"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Radio Relax",
+  "url": "https://online.radiorelax.ua/RadioRelax",
+  "via": "direct",
+  "aliases": [
+   "релакс"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio Jazz",
+  "url": "http://online.radiojazz.ua/RadioJazz",
+  "via": "direct",
+  "aliases": [
+   "джаз"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio Jazz Gold",
+  "url": "https://online.radiojazz.ua/RadioJazz_Gold",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Radio Gold",
+  "url": "https://online.radioplayer.ua/RadioGold",
+  "via": "direct",
+  "aliases": [
+   "голд"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Авторадіо",
+  "url": "https://cast.mediaonline.net.ua/avtoradio",
+  "via": "direct",
+  "aliases": [
+   "авторадио"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "NRJ Ukraine",
+  "url": "https://cast.mediaonline.net.ua/nrj",
+  "via": "direct",
+  "aliases": [
+   "энерджи",
+   "енерджі",
+   "эн эр джей"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Lounge FM",
+  "url": "https://cast.mediaonline.net.ua/loungefm",
+  "via": "direct",
+  "aliases": [
+   "лаунж",
+   "лаундж"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Прямий FM",
+  "url": "https://cast.mediaonline.net.ua/prmfm",
+  "via": "direct",
+  "aliases": [
+   "прямой фм"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "DJFM Dance",
+  "url": "https://cast.brg.ua/djfmdance_main_public_mp3_hq",
+  "via": "direct",
+  "aliases": [
+   "диджей фм",
+   "діджей фм",
+   "диджей"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 256
+ },
+ {
+  "name": "MFM Station",
+  "url": "https://radio.mfm.ua/online128",
+  "via": "ha",
+  "via_lock": true,
+  "aliases": [
+   "эм эф эм",
+   "ем еф ем",
+   "мфм"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 320
+ },
+ {
+  "name": "Радіо Піхота",
+  "url": "https://online.pihota.fm/listen/radio/aac64",
+  "via": "ha",
+  "aliases": [
+   "пехота"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 22050,
+  "channels": 1
+ },
+ {
+  "name": "Львівська хвиля",
+  "url": "http://onair.lviv.fm:8000/lviv32.fm",
+  "via": "direct",
+  "aliases": [
+   "львовская волна"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 96
+ },
+ {
+  "name": "ТрансСвітове Радіо (TWR)",
+  "url": "http://iceantstats.eclipse-streaming.co.za/TWR-ukraine.mp3",
+  "via": "direct",
+  "aliases": [
+   "транссвітове",
+   "трансмировое",
+   "твр",
+   "ти дабл ю ар"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Radio Vaticana Україна",
+  "url": "http://radio.vaticannews.va/stream-uk",
+  "via": "direct",
+  "aliases": [
+   "ватикан",
+   "ватиканське радіо",
+   "радио ватикана"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Worship (Добре FM)",
+  "url": "https://radio.dobreff.com/worship.mp3",
+  "via": "direct",
+  "aliases": [
+   "воршип",
+   "добре фм",
+   "поклонение"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Голос Надії",
+  "url": "http://stream.hope.ua:7777/golos/128",
+  "via": "direct",
+  "aliases": [
+   "голос надежды"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Світле Радіо Еммануїл",
+  "url": "http://online.svitle.org:6728/fm",
+  "via": "ha",
+  "aliases": [
+   "эммануил",
+   "світле радіо",
+   "светлое радио"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 22050,
+  "channels": 1
+ },
+ {
+  "name": "Радіо Марія",
+  "url": "http://91.203.4.121:8000/stream160",
+  "via": "ha",
+  "aliases": [
+   "мария"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Нове Життя",
+  "url": "https://online.novezhitya.net:8000/nlradio_ua-hi.aac",
+  "via": "ha",
+  "aliases": [
+   "новая жизнь"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 44100,
+  "channels": 2
+ },
+ {
+  "name": "Хвиля щастя",
+  "url": "https://listen.radioking.com/radio/562580/stream/622265",
+  "via": "direct",
+  "aliases": [
+   "волна счастья"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Segenswelle українською",
+  "url": "http://www.segenswelle.de:8000/ukrainisch",
+  "via": "direct",
+  "aliases": [
+   "зегенсвелле українською",
+   "сегенсвелле украинский"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 1,
+  "kbps": 64
+ },
+ {
+  "name": "Трансмировое радио (TWR)",
+  "url": "https://eu3.fastcast4u.com/proxy/twr0/stream",
+  "via": "direct",
+  "hidden": true,
+  "checked": "2026-11-14 19:34",
+  "ok": false,
+  "note": "HTTPError: HTTP Error 404: Not found"
+ },
+ {
+  "name": "Голос Мира",
+  "url": "http://sv5.golosmira.com/radio/8020/rgm.mp3",
+  "via": "ha",
+  "aliases": [
+   "голос миру"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 22050,
+  "channels": 2
+ },
+ {
+  "name": "Славянское RadioMV",
+  "url": "https://stream.radiomv.com/slavic/stream.mp3",
+  "via": "direct",
+  "aliases": [
+   "радио эм ви",
+   "славянское радио",
+   "радио мв"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "RadioMV Музыка",
+  "url": "https://stream.radiomv.com/slavic-music/stream.mp3",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "RadioMV Новый Завет",
+  "url": "https://stream.radiomv.com/slavic-nt/stream.mp3",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 48000,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Слово Благодати",
+  "url": "https://c13.radioboss.fm:18516/stream",
+  "via": "direct",
+  "aliases": [
+   "слово благодаті"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Слово Благодати Европа",
+  "url": "https://c13.radioboss.fm:18516/europe",
+  "via": "direct",
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 96
+ },
+ {
+  "name": "BBN по-русски",
+  "url": "https://streams.radiomast.io/1f7e18dd-42dc-4869-9785-a9800456b9e3",
+  "via": "ha",
+  "aliases": [
+   "би би эн",
+   "бі бі ен"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "aac",
+  "rate": 22050,
+  "channels": 2
+ },
+ {
+  "name": "Семейное радио",
+  "url": "http://icecast.pereraadio.ee:8000/Semeinoje",
+  "via": "direct",
+  "aliases": [
+   "сімейне радіо"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 192
+ },
+ {
+  "name": "Radio Eli",
+  "url": "http://icecast.pereraadio.ee:8000/RadioEli",
+  "via": "direct",
+  "aliases": [
+   "эли",
+   "елі"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Segenswelle по-русски",
+  "url": "http://www.segenswelle.de:8000/russisch",
+  "via": "direct",
+  "aliases": [
+   "зегенсвелле по-русски",
+   "сегенсвелле русский"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 128
+ },
+ {
+  "name": "Библия (Segenswelle)",
+  "url": "http://segenswelle.de:8000/bibellesung-ru",
+  "via": "direct",
+  "aliases": [
+   "библия",
+   "біблія"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 1,
+  "kbps": 64
+ },
+ {
+  "name": "DWG Radio",
+  "url": "https://server32349.streamplus.de/;stream.mp3",
+  "via": "direct",
+  "aliases": [
+   "дэ вэ гэ",
+   "де ве ге"
+  ],
+  "checked": "2026-11-14 19:34",
+  "ok": true,
+  "codec": "mp3",
+  "rate": 44100,
+  "channels": 2,
+  "kbps": 96
+ }
+]

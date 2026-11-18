@@ -1,0 +1,46 @@
+{
+  // Задачі: Terminal → Run Task… (або Ctrl/Cmd+Shift+B — збирання). Працює на macOS, Linux і Windows.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Панель: зібрати прошивку",
+      "type": "process",
+      "command": "python3", "windows": { "command": "py" },
+      "args": ["tools/build.py"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Панель: зібрати з нуля",
+      "type": "process",
+      "command": "python3", "windows": { "command": "py" },
+      "args": ["tools/build.py", "--clean"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Панель: прошити по USB",
+      "type": "process",
+      "command": "python3", "windows": { "command": "py" },
+      "args": ["tools/flash.py"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Панель: оновити через HA (по мережі)",
+      "type": "process",
+      // на macOS — системний Python: лише йому macOS дає доступ до локальної мережі без окремого дозволу
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/publish_ota.py", "--install", "${input:whatsNew}"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Панель: перевірити середовище",
+      "type": "process",
+      "command": "python3", "windows": { "command": "py" },
+      "args": ["tools/setup/setup_env.py", "--check"],
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "whatsNew", "type": "promptString", "description": "Що нового в цій прошивці (покаже HA)", "default": "" }
+  ]
+}

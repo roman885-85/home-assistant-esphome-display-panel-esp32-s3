@@ -1,0 +1,4 @@
+{%- set v = states('number.anenji_4200_protocol_1_battery_redischarge_voltage') | float(-1) -%}
+{%- if v == 0 -%}Після повного заряду
+{%- elif 24.05 <= v <= 25.15 -%}{{ ('%.1f' | format(v)) | replace('.', ',') }} В
+{%- else -%}{{ none }}{%- endif -%}

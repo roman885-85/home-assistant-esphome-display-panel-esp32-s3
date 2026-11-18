@@ -1,0 +1,1762 @@
+# Звук і голосове керування панелі — ПОВНИЙ ДУПЛЕКС (як у ПОТУЖНОМУ РАДІО: звук і слухання одночасно).
+# Слово-пробудження розпізнає сама плата: micro_wake_word (TensorFlow Lite Micro з ESP-NN — векторні «ШІ»-інструкції
+# ESP32-S3). Після нього мова йде в Assist HA (розпізнавання, команди, відповідь голосом із динаміка панелі).
+# Шина I2S відкрита одразу на запис і відтворення (свій компонент components/duplex_i2s), тож слово чути й під час
+# відповіді чи сповіщення — сказати його можна будь-коли, відповідь тоді обривається.
+# 10.11 (власник: «в режиме работы голосового оповещения шумодав должен глушить для себя оповещение и слышать
+# пользователя»): віднімання луни esp_aec, як у ПОТУЖНОМУ РАДІО — з мікрофона віднімається те, що панель сама говорить,
+# тож «Окей Набу» і «стоп» чути й посеред оголошення. «Стоп» — окреме слово на самій платі, без «Окей Набу», лише поки
+# панель говорить. Обидва — з вимикачами в меню («Голос») і в HA.
+
+duplex_i2s:
+  id: duplex
+  mclk_pin: 4
+  bclk_pin: 5
+  lrclk_pin: 7
+  dout_pin: 8
+  din_pin: 6
+  mic_channel: left
+  echo_cancel: true      # ESP-SR 2.2.0 (як у радіо), режим 0 «SR low cost»
+  # 10.11: фільтр 2 замість радійних 4 — удвічі дешевше: під час довгого оголошення слово-пробудження (2 слова + «стоп»)
+  # разом із відніманням луни не встигало на ядрі 1 і «задушило» головний цикл (сторож задач). Луна панелі коротка —
+  # динамік поруч із мікрофоном.
+  # заміри 10.11: 4 — придушення 12–25 дБ (обробка 6–7 мс); 2 — 8–13 дБ (3,2–3,6 мс); 3 — ВИХІД ГУЧНІШИЙ за вхід на
+  # 23–28 дБ (бібліотека, схоже, довжину 3 не підтримує — лише 1/2/4/8) і хибний «стоп». Лишаємо 4, як у радіо: тепер, коли
+  # під час мовлення панелі слухаються дві моделі, а не три, ядро встигає.
+  aec_filter_length: 4
+
+audio_dac:
+  - platform: es8311
+    id: codec
+    i2c_id: bus_i2c
+    address: 0x18
+    use_mclk: true
+    use_microphone: true   # АЦП кодека для мікрофона (дільники АЦП для 48 і 16 кГц однакові)
+    mic_gain: 42DB
+    sample_rate: 48000
+    bits_per_sample: 16bit
+
+microphone:
+  - platform: duplex_i2s
+    id: mic
+  # Т88: окремий вхід для помічника — у перехопленні тиші звук лише коли говорить людина (components/duplex_i2s)
+  - platform: duplex_i2s
+    id: mic_va
+    va: true
+
+speaker:
+  - platform: duplex_i2s
+    id: spk
+    audio_dac: codec
+    # 13.11 (Т105, радіо): 1 с замість 0,5 — 12.11 під час потоку радіо найменший запас був 32 мс. Початок звуку від цього
+    # не пізніший (грає одразу, як прийшли дані), «стоп» — миттєвий (буфер скидається); пам'ять — PSRAM (192 КБ).
+    buffer_duration: 1000ms
+  # Перерахунок частоти (озвучка Edge — MP3 24 кГц, шина — 48 кГц) робить сам динамік: duplex_i2s, DuplexSpeaker::pull.
+  # Штатний resampler ESPHome у цій зв'язці не давав звуку зовсім і лишав плеєр у «грає» (03.11).
+
+media_player:
+  - platform: speaker
+    id: panel_media
+    name: Speaker
+    volume_initial: 0.6
+    # гучність 0–100 % → ЦАП ES8311 (лінійно 0…0xFF = −95,5…+32 дБ): 0,45…0,78 ≈ −41…+3,5 дБ. Було 0…1 — на 0,59
+    # виходило −20,5 дБ: динамік ледь чути (замір мікрофоном 03.11), а 100 % давало +32 дБ і обрізання
+    volume_min: 0.45
+    volume_max: 0.78
+    # стеки задач плеєра (читання 5 КБ + розбір 5 КБ на кожне оголошення) — у PSRAM: 07.11 під час озвучки вільної
+    # внутрішньої пам'яті лишалось 4 КБ (з 24), а її ж беруть HTTP-клієнт, Bluetooth і перевірка оновлень
+    task_stack_in_psram: true
+    announcement_pipeline:
+      speaker: spk
+      # NONE — не просити HA перекодовувати: озвучку він віддає вихідним MP3 одразу, як синтезатор її пише. Із FLAC
+      # HA перекодовував ще не готову озвучку, і оголошення та відповіді помічника обривались за ~0,7 с (03.11)
+      format: NONE
+      sample_rate: 48000   # вихід на динамік (перерахунок частоти — у самій панелі)
+      num_channels: 1
+    # Озвучка помилок (власник 04.11: «озвучивать ошибки и оповещения (добавить в настройки их включение или
+    # отключение)»): фрази — у самій прошивці (голос Поліни, записано через HA, FLAC 16 кГц), тож звучать і без HA
+    files:
+      - {id: say_no_ha, file: sounds/no_ha.flac}
+      - {id: say_no_words, file: sounds/no_words.flac}
+      - {id: say_stt_fail, file: sounds/stt_fail.flac}
+      - {id: say_tts_fail, file: sounds/tts_fail.flac}
+      - {id: say_cmd_fail, file: sounds/cmd_fail.flac}
+      - {id: say_timeout, file: sounds/timeout.flac}
+      - {id: say_no_start, file: sounds/no_start.flac}
+      - {id: say_no_answer, file: sounds/no_answer.flac}
+      - {id: say_wifi_fail, file: sounds/wifi_fail.flac}
+      - {id: timer_chime_f, file: sounds/timer_chime.flac}   # дзвінок таймера (три тони, ffmpeg)
+    on_announcement:
+      - lambda: panel_bat::set_busy(true, millis());   # 16.11 (Т165): звук — навантаження скаче
+      # Т105 (13.11): радіо йде тим самим конвеєром, але це не оголошення — без сторожа «оголошення без звуку», без
+      # перехоплення тиші й без «стоп» (на музиці спрацьовував би хибно). Що саме зараз у динаміку — radio_live (його ставить
+      # плеєр у мить запуску потоку, див. on_boot). Коли оголошення перебиває радіо, стан плеєра не міняється і цей тригер
+      # мовчить — тоді ann_begin кличе сторож радіо (interval 250 мс); двічі на один потік він не виконується (ann_seq).
+      - if:
+          condition:
+            lambda: return id(radio_live);
+          then:
+            - logger.log: {level: INFO, tag: voice, format: "плеєр: радіо"}
+            - lambda: |-
+                id(ann_seq) = id(panel_media)->play_seq();
+                id(ann_start_ms) = 0;
+                id(ann_local_ms) = 0;
+            - script.execute: stop_word_sync
+            - script.execute: amp_on
+            - script.execute: update_led
+          else:
+            - if:
+                condition:
+                  lambda: return id(ann_seq) != id(panel_media)->play_seq();
+                then:
+                  - lambda: id(ann_seq) = id(panel_media)->play_seq();
+                  - script.execute: ann_begin
+    on_play:
+      - lambda: panel_bat::set_busy(true, millis());   # 16.11 (Т165): звук — навантаження скаче
+      - logger.log: {level: INFO, tag: voice, format: "плеєр: відтворення"}
+      - script.execute: stop_word_sync
+      - script.execute: amp_on
+    on_idle:
+      - lambda: panel_bat::set_busy(false, millis());   # 16.11 (Т165): звук — навантаження скаче
+      - logger.log: {level: INFO, tag: voice, format: "плеєр: тиша"}
+      - script.execute: mic_play_restore   # Т158 (17.11): чутливість мікрофона — знову як у налаштуванні
+      - lambda: |-
+          id(radio_live) = false;   // Т105: у динаміку вже нічого (радіо, якщо ввімкнене, поверне сторож радіо)
+          pui::pace(16);   // 16.11: знову 60 кадр/с (розпізнавач слова тепер на ядрі 1, екран йому не заважає)
+          if (id(va_barge) && id(va).is_running()) { ESP_LOGI("voice", "перехоплення тиші: оголошення скінчилось — зупиняю"); id(va).request_stop(); }
+          if (!id(va_barge)) id(duplex)->set_va_gate(false);
+      - script.execute: stop_word_sync
+      # Чи звучало оголошення — вирішує скрипт ann_idle_check через 1,5 с (08.11: коли нове оголошення приходить, поки грає
+      # попереднє, плеєр каже «тиша» вже після початку нового — і «без звуку» записувалось хибно). Розмову з помічником
+      # запам'ятати зараз: наступна дія вже переводить фазу «відповідаю» в «чекаю».
+      - lambda: |-
+          if (id(ann_start_ms) != 0) {
+            id(ann_idle_ms) = millis();
+            id(ann_idle_va) = (id(va).is_running() && !id(va_barge)) || id(va_phase) == 3;
+            id(ann_idle_check).execute();
+          }
+      - lambda: |-
+          if (id(va_wait_idle)) {   // відповідь дограла — тепер вікно голосу можна закрити
+            id(va_wait_idle) = false;
+            const uint32_t last = id(spk).last_data_ms(), t0 = id(va_tts_ms);
+            if (id(va_phase) == 3 && t0 != 0 && (last == 0 || last - t0 >= 0x80000000u)) id(answer_no_voice).execute();
+            else if (id(va_phase) == 3) id(va_phase) = (global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6);
+          }
+      - script.execute: draw_voice
+      - delay: 300ms
+      # Т103: не вимикати підсилювач одразу після кожного звуку — поки екран не пригашено, він лишається увімкненим (клацання дотиків)
+      - script.execute: amp_sync
+
+text_sensor:
+  # Т105 (13.11): радіо — що з ним зараз («вимкнено», «грає: …», «чекає: …» — поки панель говорить, «підключаюсь: …»,
+  # «повтор: …», «не вдалося: …») і яка станція
+  - platform: template
+    id: radio_state
+    name: "Радіо"
+    icon: mdi:radio
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);
+  - platform: template
+    id: radio_station
+    name: "Радіо: станція"
+    icon: mdi:radio-tower
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);
+  - platform: template
+    id: snd_last
+    name: "Звук: останній потік"
+    icon: mdi:speaker-message
+    entity_category: diagnostic
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);   # HA рве з'єднання на неправильному UTF-8 (10.11)
+  - platform: template
+    id: aec_last
+    name: "Відлуння: останнє мовлення"
+    icon: mdi:waveform
+    entity_category: diagnostic
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);   # HA рве з'єднання на неправильному UTF-8 (10.11)
+  - platform: template
+    id: ann_fail_info
+    name: "Збій оголошення"
+    icon: mdi:volume-off
+    entity_category: diagnostic
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);   # HA рве з'єднання на неправильному UTF-8 (10.11)
+  - platform: template
+    id: ann_fail_log
+    name: "Збій оголошення: журнал"
+    icon: mdi:text-box-search-outline
+    entity_category: diagnostic
+    update_interval: never
+    filters:
+      - lambda: return panel::utf8_fix(x);   # HA рве з'єднання на неправильному UTF-8 (10.11)
+
+sensor:
+  # на скільки дБ віднімання луни притишило власний звук панелі в мікрофоні (за останнє мовлення; без голосу людини —
+  # це і є придушення луни; коли людина говорила, число менше)
+  - platform: template
+    id: aec_cut
+    name: "Відлуння: придушено"
+    icon: mdi:volume-minus
+    unit_of_measurement: dB
+    accuracy_decimals: 1
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: stop_heard_n
+    name: "«Стоп» почуто з запуску"
+    icon: mdi:hand-back-left
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 300s
+    lambda: 'return (float) id(stop_heard_cnt);'
+  # Т99 (12.11): скільки разів розмову скинуто як завислу (сторож voice_assistant, кнопка «Говорити», слово-пробудження) —
+  # має лишатись 0; будь-яке інше число — шукати в журналі «Т99: розмова скинута»
+  - platform: template
+    id: va_stuck_n
+    name: "Помічник: скинуто зависань з запуску"
+    icon: mdi:restart-alert
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return (float) id(va).stuck_resets();'
+  # Т101 (12.11): подія старого сеансу, що прийшла після запиту нового (раніше закривала новий — «голос недоступний»), і висячі
+  # сеанси HA, які панель сама закрила (HA «слухав», а панель вільна). Ненуль — захист спрацював; дивитись журнал «Т101:»
+  - platform: template
+    id: va_stale_n
+    name: "Помічник: пропущено подій старого сеансу"
+    icon: mdi:timer-sand-paused
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return (float) id(va).stale_events();'
+  - platform: template
+    id: va_orphan_n
+    name: "Помічник: закрито висячих сеансів HA"
+    icon: mdi:link-variant-off
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return (float) id(va).orphan_stops();'
+  - platform: template
+    id: ann_fail_n
+    name: "Збої оголошень з запуску"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 300s
+    lambda: 'return (float) id(ann_fail_cnt);'
+
+number:
+  # Т105: гучність радіо — частка гучності панелі (оголошення й відповіді лишаються на повній). 100 % — як оголошення,
+  # 50 % — на 12 дБ тихіше, 40 % — на 16 дБ (музика щільніша за мову, тож на слух — трохи тихіше за голос панелі).
+  - platform: template
+    id: set_radio_vol
+    name: "Гучність радіо"
+    icon: mdi:volume-medium
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    min_value: 5
+    max_value: 100
+    step: 1
+    initial_value: 40
+    unit_of_measurement: "%"
+    on_value:
+      - lambda: |-
+          if (id(radio_live)) id(spk).set_gain((x / 100.0f) * (x / 100.0f));
+          // 14.11: тонкомпенсація рахується від гучності — перерахувати (лише коли ввімкнена)
+          if (id(snd_loud).active_index().value_or(0) != 0) id(dsp_apply).execute();
+
+switch:
+  # Т105: радіо. Увімкнути — остання станція (панель пам'ятає адресу до перезапуску; після нього чи без адреси — просить HA,
+  # script.radio_play: станція з input_select.radio_station). Вимкнути — зупинити й не повертати після оголошень.
+  - platform: template
+    id: radio_sw
+    name: "Радіо"
+    icon: mdi:radio
+    # стан у флеш не писати (14.11): кожне ввімкнення/вимкнення було б записом, а запис у флеш на ~60 мс зупиняє звукову шину
+    # (так само, як запис «завантаження вдалося» через хвилину після запуску); після перезапуску радіо однаково вимкнене
+    restore_mode: DISABLED
+    lambda: return id(radio_on);
+    turn_on_action:
+      - script.execute: radio_resume
+    turn_off_action:
+      - script.execute: radio_off
+  - platform: gpio
+    id: amp_en
+    name: Speaker amplifier
+    icon: mdi:speaker
+    entity_category: config
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: 1
+      inverted: true   # низький рівень = підсилювач увімкнено
+  - platform: template
+    id: say_errors
+    name: Speak errors
+    icon: mdi:account-voice
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+  # віднімання луни (duplex_i2s): вимкнути — мікрофон як раніше (під час мовлення панелі слово чути погано)
+  - platform: template
+    id: aec_on
+    name: "Чути мене, коли панель говорить"
+    icon: mdi:account-voice
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_on:
+      - lambda: id(duplex)->set_aec_enabled(true);
+    on_turn_off:
+      - lambda: id(duplex)->set_aec_enabled(false);
+  # 16.11 (Т159, власник: «при вызове ассистента должен звучать сигнал активности ассистента и звук отключения активности
+  # ассистента»): помічник почав слухати — висхідний двотон, перестав (договорили чи ніхто не сказав) — низхідний
+  - platform: template
+    id: va_chime_on
+    name: "Сигнали помічника"
+    icon: mdi:bell-ring-outline
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+  # «Стоп» без слова-пробудження, поки панель говорить (оголошення, відповідь, дзвінок таймера)
+  - platform: template
+    id: stop_word_on
+    name: "Стоп без слова-пробудження"
+    icon: mdi:hand-back-left
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_on:
+      - script.execute: stop_word_sync
+    on_turn_off:
+      - script.execute: stop_word_sync
+  - platform: template
+    id: mic_mute
+    name: Microphone mute
+    icon: mdi:microphone-off
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+    on_turn_on:
+      - microphone.mute: mic
+      - microphone.mute: mic_va
+      - lambda: 'id(va_phase) = global_api_server->is_connected() ? 5 : 6;'
+      - script.execute: ww_stop
+      - script.execute: draw_voice
+      - script.execute: settings_sync
+    on_turn_off:
+      - microphone.unmute: mic
+      - microphone.unmute: mic_va
+      - lambda: 'id(va_phase) = global_api_server->is_connected() ? 0 : 6;'
+      - script.execute: ww_start
+      - script.execute: draw_voice
+      - script.execute: settings_sync
+
+micro_wake_word:
+  id: mww
+  microphone: mic
+  # 10.11: стек задачі слова (8 КБ) — у PSRAM: поза домом внутрішньої пам'яті бракувало на нові з'єднання (звук із HA)
+  task_stack_in_psram: true
+  models:
+    - model: wake_models/okay_nabu/manifest.json
+      id: ww_nabu
+    - model: wake_models/hey_jarvis/manifest.json
+      id: ww_jarvis
+    # 10.11: ще два готові слова на вибір (налаштування «Слово для команд / для онлайн-помічника»); працюють лише обрані
+    - model: wake_models/hey_mycroft/manifest.json
+      id: ww_mycroft
+    - model: wake_models/alexa/manifest.json
+      id: ww_alexa
+    # «Стоп» (модель Kevin Ahrendt, як у HA Voice PE; навчена на англійському «stop» — «стоп» звучить так само).
+    # Увімкнена лише поки панель говорить (скрипт stop_word_sync); з HA не видно й не вибирається.
+    - model: wake_models/stop/manifest.json
+      id: ww_stopword
+      internal: true
+  # 11.11 (власник: «панель периодически начинает сама разговаривать, отвечая на вопросы, которые никто не задавал»): у записах
+  # 12:45 і 14:10 після «слова» — лише шум кімнати й стуки, людей не було. Детектор мови micro_wake_word, як у колонці
+  # HA Voice PE (home-assistant-voice.yaml: `vad:`): слово зараховується лише тоді, коли в цьому ж вікні є голос — шум,
+  # стуки й «висока» чутливість без голосу не будять.
+  vad:
+    model: wake_models/vad/manifest.json
+  on_wake_word_detected:
+    - logger.log: {level: INFO, tag: voice, format: "почуто слово «%s»", args: ["wake_word.c_str()"]}
+    - if:
+        condition:
+          lambda: return wake_word == "Stop";
+        then:
+          # «стоп» — лише замовкнути: оголошення, відповідь, дзвінок таймера; помічника не запускати
+          - lambda: |-
+              id(stop_heard_cnt)++;
+              id(stop_heard_n).publish_state(id(stop_heard_cnt));
+              ESP_LOGI("voice", "«стоп» — замовкаю (відлуння %s)", id(duplex)->aec_active() ? "віднімається" : "не віднімається");
+          - if:
+              condition:
+                media_player.is_playing: panel_media
+              then:
+                - media_player.stop: panel_media
+          - script.execute: talk_close
+          - script.execute: stop_word_sync
+        else:
+          - if:
+              condition:
+                media_player.is_announcing: panel_media
+              then:
+                - lambda: id(ann_stop_ms) = millis() | 1;
+                - media_player.stop:
+                    id: panel_media
+                    announcement: true
+          # слово посеред відповіді помічника: його розмова ще «йде» (відповідь звучить) — спершу зупинити, тоді нова
+          - if:
+              condition:
+                voice_assistant.is_running:
+              then:
+                - voice_assistant.stop:
+                - wait_until:
+                    condition:
+                      not:
+                        voice_assistant.is_running:
+                    timeout: 1500ms
+                # Т99: попередня розмова так і не звільнилась — скинути, інакше voice_assistant.start нижче нічого не робить
+                - lambda: |-
+                    if (id(va).is_running()) id(va).force_idle("слово-пробудження: попередня розмова не зупинилась за 1,5 с", false);
+          # 18.11 (Т170, крок 4): без HA помічник не почне — слово дає те саме, що «Говорити»: «Немає зв'язку…» і стан
+          # голосом з карти (скрипт talk, гілка «HA не на зв'язку»)
+          - if:
+              condition:
+                lambda: return !global_api_server->is_connected();
+              then:
+                - logger.log: {level: WARN, tag: voice, format: "слово без HA — стан голосом з карти"}
+                - script.execute: talk
+              else:
+                # «Hey Jarvis» — онлайн-помічник (HA: друге слово → конвеєр «Розумний»), кнопка ✦ на «Дім» світиться
+                - lambda: |-
+                    id(va_online) = !id(ww2_name).empty() && wake_word == id(ww2_name);   // слово онлайн-помічника (слот 2)
+                    pui::flag(pui::F_ONLINE, id(va_online));
+                - voice_assistant.start:
+                    wake_word: !lambda return wake_word;
+
+voice_assistant:
+  id: va
+  microphone: mic_va
+  media_player: panel_media
+  micro_wake_word: mww
+  noise_suppression_level: 2
+  # відповідь — цілим файлом, не потоком: потік обривався, половина слів пропадала (власник 06.11); ціна — ~1 с затримки
+  stream_tts: false
+  auto_gain: 31dBFS
+  volume_multiplier: 2.0
+  on_listening:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: |-
+              id(va_evt_ms) = millis();
+              id(va_nostart_streak) = 0;   // Т87: помічник запустився — лічильник невдач з нуля
+          - logger.log: {level: INFO, tag: voice, format: "помічник: слухаю"}
+          - script.execute: {id: va_chime, start: true}   # Т159: помічник слухає
+          - lambda: |-
+              id(va_phase) = 1;
+              id(va_text) = "";
+          - script.execute: draw_voice
+        else:
+          - logger.log: {level: INFO, tag: voice, format: "перехоплення тиші: слухаю"}
+  on_stt_vad_end:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: id(va_evt_ms) = millis();
+          - lambda: id(va_phase) = 2;
+          - script.execute: {id: va_chime, start: false}   # Т159: договорили — слухати перестав
+          - script.execute: draw_voice
+        else:
+          - lambda: ''
+  on_stt_end:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: id(va_evt_ms) = millis();
+          # Speech-to-Phrase повертає українську команду російськими літерами «як звучить» («скилькы спожывае квартыра») —
+          # на екрані правописом (voice_heard.h); російська й невідома — як є
+          - logger.log: {level: INFO, tag: voice, format: "помічник: почув «%s»", args: ["x.c_str()"]}
+          - lambda: id(va_text) = voice_heard::ua(x);
+          - script.execute: draw_voice
+        else:
+          - logger.log: {level: INFO, tag: voice, format: "перехоплення тиші: почуто «%s»", args: ["x.c_str()"]}
+  on_tts_start:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: id(va_evt_ms) = millis();
+          - lambda: id(va_tts_ms) = millis() | 1;
+          - script.execute: ww_start   # слово й «стоп» чути, поки звучить відповідь (фаза 3 — нижче)
+          - logger.log: {level: INFO, tag: voice, format: "помічник: відповідь «%s»", args: ["x.c_str()"]}
+          - lambda: |-
+              id(va_phase) = 3;
+              id(va_text) = x;
+          - script.execute: draw_voice
+        else:
+          - logger.log: {level: INFO, tag: voice, format: "перехоплення тиші: HA відповів голосом «%s»", args: ["x.c_str()"]}
+  on_tts_end:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: |-
+              id(va_evt_ms) = millis();
+              id(va_tts_url) = x;   // Т100: якщо звук не дійде — ще раз ця сама адреса (HA тоді вже має готовий файл)
+              id(va_tts_retried) = false;
+          - logger.log: {level: INFO, tag: voice, format: "помічник: звук відповіді %s", args: ["x.c_str()"]}
+        else:
+          - lambda: ''
+  on_end:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: id(va_evt_ms) = millis();
+          # Т159: закінчилось, поки ще слухав (ніхто не сказав, зупинили) — сигнал «перестав слухати»
+          - if:
+              condition:
+                lambda: return id(va_phase) == 1;
+              then:
+                - script.execute: {id: va_chime, start: false}
+          - logger.log: {level: INFO, tag: voice, format: "помічник: кінець"}
+          - script.execute: talk_remute
+          # «кінець» приходить одразу після помилки — не ховати її пояснення: його 2,5 с тримає on_error (04.11: вікно «Не вдалося»
+          # з причиною зникало миттєво, власник причини не бачив)
+          - lambda: |-
+              if (id(va_phase) == 3) id(va_wait_idle) = true;   // відповідь ще грає (або ось-ось почне) — вікно лишається
+              else if (id(va_phase) != 4) id(va_phase) = (global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6);
+          - script.execute: ww_start
+          - script.execute: draw_voice
+          # відповідь так і не почала грати за 6 с — закрити вікно, щоб не висіло
+          - delay: 6s
+          - lambda: |-
+              if (id(va_wait_idle) && id(panel_media)->state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING && id(panel_media)->state != media_player::MEDIA_PLAYER_STATE_PLAYING) {
+                id(va_wait_idle) = false;
+                const uint32_t last = id(spk).last_data_ms(), t0 = id(va_tts_ms);
+                if (id(va_phase) == 3 && t0 != 0 && (last == 0 || last - t0 >= 0x80000000u)) id(answer_no_voice).execute();
+                else if (id(va_phase) == 3) id(va_phase) = (global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6);
+              }
+          - script.execute: draw_voice
+        else:
+          - lambda: |-
+              id(va_barge) = false;
+              id(barge_pending) = false;
+              id(duplex)->set_va_gate(false);
+              id(barge_active).publish_state(false);
+              ESP_LOGI("voice", "перехоплення тиші: кінець (%u мс)", (unsigned) (millis() - id(barge_t0)));
+          # оголошення ще звучить — слухати далі (до 4 разів за оголошення)
+          - if:
+              condition:
+                lambda: |-
+                  return id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING && id(barge_starts) < 4 &&
+                         id(set_barge).state && global_api_server->is_connected();
+              then:
+                - script.execute: barge_start
+  on_error:
+    # Т88: під час перехоплення тиші (va_barge) — без вікна помічника й зміни фаз
+    - if:
+        condition:
+          lambda: 'return !id(va_barge);'
+        then:
+          - lambda: id(va_evt_ms) = millis();
+          - logger.log: {level: WARN, tag: voice, format: "помічник: помилка %s — %s", args: ["code.c_str()", "message.c_str()"]}
+          # Т159: помилка, поки ще слухав (нічого не почув, HA не відповів) — теж сигнал «перестав слухати»
+          - if:
+              condition:
+                lambda: return id(va_phase) == 1;
+              then:
+                - script.execute: {id: va_chime, start: false}
+          - script.execute: talk_remute
+          - lambda: |-
+              id(va_phase) = 4;
+              // пояснення українською замість англійських повідомлень HA (04.11: на екрані було «No text recognized»)
+              const audio::AudioFile *clip = nullptr;
+              // «Слів не розібрано» → «Не зрозуміла»: голос наголошував «розібрАно» (власник 06.11)
+              if (code == "stt-no-text-recognized") { id(va_text) = "Не зрозуміла — скажіть команду ще раз"; clip = id(say_no_words); }
+              else if (code.rfind("stt-", 0) == 0) { id(va_text) = "Розпізнавання мови в HA не відповіло"; clip = id(say_stt_fail); }
+              // Т100: без «чи є інтернет?» — власник: інтернет був, а панель його винила
+              else if (code.rfind("tts-", 0) == 0) { id(va_text) = "Сервіс голосу не озвучив відповідь — спробуйте ще раз"; clip = id(say_tts_fail); }
+              else if (code.rfind("intent-", 0) == 0) { id(va_text) = "HA не зміг виконати команду"; clip = id(say_cmd_fail); }
+              else if (code.find("timeout") != std::string::npos) { id(va_text) = "HA не відповів вчасно"; clip = id(say_timeout); }
+              else id(va_text) = message;
+              if (clip != nullptr && id(say_errors).state) { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(clip, true, false); }
+          - script.execute: draw_voice
+          - delay: 2500ms
+          - lambda: |-
+              if (id(va_phase) == 4) id(va_phase) = (global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6);   // тим часом могла початись нова розмова
+          - script.execute: draw_voice
+        else:
+          - logger.log: {level: INFO, tag: voice, format: "перехоплення тиші: %s", args: ["message.c_str()"]}
+  on_client_connected:
+    - lambda: 'id(va_phase) = id(mic_mute).state ? 5 : 0; id(ha_off_ms) = 0;'
+    - script.execute: ww_start
+    - script.execute: ww_stop_preload   # 16.11 (Т158): модель «стоп» — у пам'ять заздалегідь (раз після запуску)
+    - script.execute: draw_voice
+    # HA при підключенні надсилає свій перелік активних слів (03.11 там стояло «no_wake_word» — слово не
+    # розпізнавалось зовсім); головне — вибір на самій панелі («Слово-пробудження»), тож застосувати його ще раз
+    - delay: 3s
+    - script.execute: ww_apply
+    # Т105: список станцій радіо для меню — щоразу, як HA на зв'язку (script.radio_list шле його дією radio_list)
+    - homeassistant.action:
+        action: script.radio_list
+  on_client_disconnected:
+    - script.execute: ww_stop
+    - lambda: 'id(va_phase) = 6; if (id(ha_off_ms) == 0) id(ha_off_ms) = millis() | 1;'
+    - script.execute: draw_voice
+
+# ---------------------------------------------------------------- тест звуку (кнопка «Тест» на сторінці керування)
+# Власник 03.11: «на экране проверка звука не работает». Тест — справжня самоперевірка, а не запит у HA:
+#  1) «дзвіночок» із самої панелі (duplex_i2s::chime, без HA і без гучності медіаплеєра);
+#  2) рівні: ЦАП (відгук ЦАП у правому слоті АЦП кодека) і мікрофон — чи динамік справді звучить (рівень під час
+#     дзвіночка проти тиші перед ним; підсилювач вимкнено → мікрофон не чує);
+#  3) голос із HA (script.panel_sound_test: Edge TTS, Поліна) — без «тихих годин» сповіщень.
+# Підсумок — у вікні повідомлення на екрані.
+globals:
+  - id: ww1_name   # слово для команд (слот 1 HA) — ww_apply; порожньо — немає
+    type: std::string
+    initial_value: '"Okay Nabu"'
+  - id: ww2_name   # слово для онлайн-помічника (слот 2 HA, «Розумний»); порожньо — немає
+    type: std::string
+    initial_value: '"Hey Jarvis"'
+  - id: stop_heard_cnt   # скільки разів почуто «стоп» з запуску (датчик «Стоп почуто з запуску»: хибні спрацювання видно)
+    type: uint32_t
+    initial_value: "0"
+  - id: st_floor
+    type: uint16_t
+    initial_value: "0"
+  - id: st_wait_voice
+    type: bool
+    initial_value: "false"
+  - id: st_text
+    type: std::string
+  - id: ann_retry      # сторож уже просив HA повторити обірване оголошення (один раз на оголошення)
+    type: bool
+    initial_value: "false"
+  - id: ann_start_ms   # коли почалось поточне оголошення (millis) — для сторожа нижче
+    type: uint32_t
+    initial_value: "0"
+  - id: amp_quiet      # консоль «quiet 1»: підсилювач не вмикати — перевірка звуку вночі без звуку (лише в пам'яті)
+    type: bool
+    initial_value: "false"
+  - id: talk_unmuted   # «Говорити» при вимкненому слуханні слова: мікрофон увімкнено лише на цю розмову
+    type: bool
+    initial_value: "false"
+  - id: va_evt_ms      # остання подія помічника (слухаю, почуто, відповідь, кінець, помилка) — сторож «застряг»
+    type: uint32_t
+    initial_value: "0"
+  - id: va_wait_idle   # конвеєр HA закінчився, а відповідь ще грає — вікно голосу тримати до тиші плеєра
+    type: bool
+    initial_value: "false"
+  - id: log_tail       # останні попередження/помилки й повідомлення плеєра: «мілісекунди|текст» (logger.on_message)
+    type: std::vector<std::string>
+  - id: ann_fail_why   # що саме сталося — для датчика «Збій оголошення»
+    type: std::string
+  - id: va_barge   # Т88: помічник слухає без слова, поки панель говорить оголошення (лише фрази тиші — HA)
+    type: bool
+    initial_value: "false"
+  - id: barge_starts   # скільки разів перехоплення починалось за це оголошення
+    type: int
+    initial_value: "0"
+  - id: barge_pending   # перехоплення почалось, а HA ще не закрив його розмову (on_end) — нового не починати
+    type: bool
+    initial_value: "false"
+  - id: barge_floor   # «кінець фрази» перехоплення: рівень відлуння без людини (дБ×10), блоки мови й тиші після неї
+    type: int
+    initial_value: "-700"
+  - id: barge_spk
+    type: int
+    initial_value: "0"
+  - id: barge_quiet
+    type: int
+    initial_value: "0"
+  - id: barge_speech
+    type: bool
+    initial_value: "false"
+  - id: barge_t0
+    type: uint32_t
+    initial_value: "0"
+  - id: va_nostart_streak   # Т87: «помічник не запустився» поспіль (скидається, щойно помічник слухає)
+    type: int
+    initial_value: "0"
+  - id: va_nostart_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: ann_fail_cnt   # збоїв оголошень з запуску
+    type: uint32_t
+    initial_value: "0"
+  - id: va_tts_ms      # коли прийшла відповідь помічника (on_tts_start) — чи звучала вона потім
+    type: uint32_t
+    initial_value: "0"
+  - id: va_tts_url     # Т100: адреса звуку останньої відповіді (on_tts_end) — для одного повтору, якщо звук не дійшов
+    type: std::string
+  - id: va_tts_retried # Т100: повтор цієї відповіді вже був
+    type: bool
+    initial_value: "false"
+  - id: ann_stop_ms    # коли панель сама зупинила оголошення (слово, кнопка, дотик, сторож) — це не збій
+    type: uint32_t
+    initial_value: "0"
+  - id: ann_fail_ms    # коли востаннє просили HA повторити оголошення, що не дало звуку (не частіше раз на 2 хв)
+    type: uint32_t
+    initial_value: "0"
+  - id: ann_local_ms   # коли панель сама запустила місцевий звук (play_file) — наступне «оголошення» це він
+    type: uint32_t
+    initial_value: "0"
+  - id: ann_local      # поточне оголошення — місцевий звук панелі, не сповіщення HA (повтору в HA не просити)
+    type: bool
+    initial_value: "false"
+  - id: ann_idle_ms    # коли плеєр замовк після оголошення (для ann_idle_check)
+    type: uint32_t
+    initial_value: "0"
+  - id: ann_idle_va    # у ту мить ішла розмова з помічником (тоді це його відповідь, а не сповіщення)
+    type: bool
+    initial_value: "false"
+  - id: ann_seq        # номер запуску плеєра, для якого «оголошення почалось» уже виконано (раз на потік)
+    type: uint32_t
+    initial_value: "0"
+  - id: mic_cut        # Т158 (17.11): на скільки кроків по 6 дБ чутливість мікрофона знижено на час гучного звуку (0 — ні)
+    type: int
+    initial_value: "0"
+  # ---- Т105: радіо
+  - id: radio_on       # радіо ввімкнене: грає, чекає кінця оголошення/розмови або перепідключається
+    type: bool
+    initial_value: "false"
+  - id: radio_live     # у динаміку саме зараз потік радіо (ставить плеєр у мить запуску потоку; знімає «тиша» плеєра)
+    type: bool
+    initial_value: "false"
+  - id: radio_url      # адреса потоку обраної станції
+    type: std::string
+  - id: radio_name
+    type: std::string
+  - id: radio_cur      # адреса, яку востаннє віддано плеєру (за нею плеєр упізнає «це радіо»)
+    type: std::string
+  - id: radio_via_ha   # адреса — перекодування HA (одноразова: для нової спроби просити HA про свіжу)
+    type: bool
+    initial_value: "false"
+  - id: radio_st       # 0 вимкнено, 1 підключаюсь, 2 грає, 3 чекає (панель говорить / розмова), 4 повтор після збою, 5 не вдалося
+    type: int
+    initial_value: "0"
+  - id: radio_t0       # коли запущено поточну спробу
+    type: uint32_t
+    initial_value: "0"
+  - id: radio_play_ms  # коли в цій спробі пішов звук (0 — ще ні)
+    type: uint32_t
+    initial_value: "0"
+  - id: radio_next_ms  # коли пробувати знову (0 — не заплановано)
+    type: uint32_t
+    initial_value: "0"
+  - id: radio_fail     # невдач поспіль
+    type: int
+    initial_value: "0"
+  - id: radio_asked_ms # коли востаннє просили HA про адресу (чекаємо відповідь до 10 с)
+    type: uint32_t
+    initial_value: "0"
+  - id: radio_src      # «чужа» адреса (запуск із HA командою «відтворити», не зі списку станцій) — щоб просити HA перекодувати саме її
+    type: std::string
+  - id: radio_fresh    # адресу щойно дав HA й нею ще не пробували
+    type: bool
+    initial_value: "false"
+  - id: radio_list     # назви станцій (з HA: дія radio_list) — для сторінки меню «Радіо»
+    type: std::vector<std::string>
+  - id: radio_hosts    # адреси (вузли) станцій у тому самому порядку — другий рядок у списку «Радіостанції»
+    type: std::vector<std::string>
+  - id: radio_fmt_s    # «44,1 кГц · стерео» — формат потоку, що грає (для картки «зараз грає»)
+    type: std::string
+  - id: radio_pub_st   # що востаннє опубліковано (щоб не слати те саме)
+    type: std::string
+
+# Сторож завислих оголошень (04.11): якщо HA прийняв запит на озвучку, але синтез завис (адреса tts_proxy не віддає
+# ані байта — так було з голосом en-US-AndrewNeural), плеєр лишався «грає» назавжди: нові оголошення й відповіді
+# помічника вже не звучали, а «стоп» з HA зупиняє лише звичайне відтворення, не оголошення. Тепер: оголошення йде
+# понад 15 с, а даних для динаміка понад 15 с немає — зупинити оголошення.
+interval:
+  # ---------------------------------------------------------------- Т105 (13.11): сторож радіо
+  # Радіо — потік у тому самому конвеєрі, що й оголошення (другий конвеєр — ще ~100 КБ пам'яті й другий декодер). Оголошення
+  # чи відповідь помічника просто перебивають потік; цей сторож повертає радіо, щойно панель замовкла й розмова скінчилась
+  # (через 0,8 с), перезапускає завмерлий або обірваний потік (паузи 1, 3, 8, 20, 40, 60 с; після другої невдачі прямої
+  # адреси — через перекодування HA; після восьми — вимикає з повідомленням) і публікує стан.
+  - interval: 250ms
+    then:
+      - lambda: |-
+          auto *mp = id(panel_media);
+          const uint32_t now = millis();
+          const bool busy = mp->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || mp->state == media_player::MEDIA_PLAYER_STATE_PLAYING;
+          const bool mine = busy && id(radio_live);
+          // оголошення перебило радіо (чи інше оголошення), а стан плеєра не змінився — «оголошення почалось» раз на потік
+          if (busy && !id(radio_live) && id(ann_seq) != mp->play_seq()) {
+            id(ann_seq) = mp->play_seq();
+            id(ann_begin).execute();
+          }
+          auto stop_stream = [&]() {
+            id(ann_stop_ms) = now | 1;
+            id(radio_cur) = "";
+            mp->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).set_announcement(true).perform();
+          };
+          if (!id(radio_on)) {
+            if (mine && !id(radio_cur).empty()) stop_stream();
+            if (id(radio_st) != 0 && id(radio_st) != 5) id(radio_st) = 0;
+            id(radio_pub).execute();
+            return;
+          }
+          // 18.11 (медіатека): файл із карти перебили (оголошення, розмова) — далі з того самого місця, а не спочатку (MP3;
+          // на ~80 КБ раніше прочитаного — що лежить у буферах); книга — ще й закладка
+          static bool was_mine = false;
+          if (was_mine && !mine && id(media_on)) {
+            const int64_t off = std::max<int64_t>(0, audio::audio_file_pos.load() - 80 * 1024);
+            std::string base = id(radio_url);
+            const size_t h = base.rfind("#o=");
+            if (h != std::string::npos) base.resize(h);
+            if (!base.empty()) id(radio_url) = off > 0 ? base + "#o=" + to_string(off) : base;
+            auto &f = id(media_files);
+            if (id(media_book) && id(media_idx) >= 0 && id(media_idx) < (int) f.size())
+              id(sdcard)->media_mark(id(media_dir), f[id(media_idx)], off);
+          }
+          was_mine = mine;
+          static const uint16_t WAIT_S[] = {1, 3, 8, 20, 40, 60};
+          auto failed = [&](const char *why) {
+            if (id(media_on)) {   // файл із карти: повтори й HA не допоможуть — двічі не грає, далі тиша й пояснення
+              id(radio_fail)++;
+              ESP_LOGW("radio", "медіатека «%s»: %s — невдача %d", id(radio_name).c_str(), why, id(radio_fail));
+              if (id(radio_fail) >= 2) {
+                id(radio_on) = false;
+                id(radio_st) = 5;
+                id(radio_sw).publish_state(false);
+                id(msg_show).execute("Медіатека", "Файл «" + id(radio_name) + "» не грає — його немає на карті, формат не той (потрібен MP3, FLAC, WAV чи Opus) або файл пошкоджений.");
+                // і більше не «станція»: наступний «грати» — як без вибраної станції (а не знову той самий файл)
+                id(media_on) = false;
+                id(radio_url) = "";
+                id(radio_name) = "";
+                return;
+              }
+              id(radio_next_ms) = (now + 1000) | 1;
+              id(radio_st) = 4;
+              return;
+            }
+            id(radio_fail)++;
+            const int k = std::min(id(radio_fail), 6) - 1;
+            ESP_LOGW("radio", "радіо «%s»: %s — невдача %d, далі через %u с", id(radio_name).c_str(), why, id(radio_fail), (unsigned) WAIT_S[k]);
+            if (id(radio_fail) >= 8) {
+              id(radio_on) = false;
+              id(radio_st) = 5;
+              id(radio_sw).publish_state(false);
+              id(msg_show).execute("Радіо", "Станція «" + id(radio_name) + "» не відповідає — радіо вимкнено. Оберіть іншу станцію або спробуйте пізніше.");
+              return;
+            }
+            id(radio_next_ms) = (now + (uint32_t) WAIT_S[k] * 1000u) | 1;
+            id(radio_st) = 4;
+          };
+          if (mine) {
+            if (id(radio_cur) != id(radio_url)) {            // обрано іншу станцію — цей потік зупинити, новий — наступним проходом
+              stop_stream();
+              id(radio_next_ms) = now | 1;
+              id(radio_st) = 1;
+            } else {
+              const uint32_t last = id(spk).last_data_ms();
+              const bool data = last != 0 && (last - id(radio_t0)) < 0x80000000u;   // у цій спробі звук уже йшов
+              if (data) {
+                if (id(radio_play_ms) == 0) {
+                  id(radio_play_ms) = now | 1;
+                  ESP_LOGI("radio", "радіо «%s»: звук пішов через %u мс", id(radio_name).c_str(), (unsigned) (now - id(radio_t0)));
+                }
+                id(radio_st) = 2;
+                if (id(radio_fail) != 0 && now - id(radio_play_ms) > 20000) id(radio_fail) = 0;   // грає стійко — лічильник невдач з нуля
+                // last пише задача розбору звуку (інша задача): воно може бути НОВІШИМ за now, узяте на початку проходу, —
+                // тоді різниця без знака ставала 49 днями й потік «завмирав» (14.11 17:16, через 4 с після запуску). Лише зі знаком.
+                if ((int32_t) (now - last) > 12000) {           // даних 12 с немає — потік завмер
+                  stop_stream();
+                  failed("потік завмер (12 с без даних)");
+                }
+              } else {
+                id(radio_st) = 1;
+                if (now - id(radio_t0) > 25000) {
+                  stop_stream();
+                  failed("за 25 с звук не пішов");
+                }
+              }
+            }
+          } else if (busy) {
+            id(radio_st) = 3;                                   // панель говорить — радіо чекає
+            id(radio_next_ms) = 0;
+          } else {
+            const bool talk = id(va).is_running() || (id(va_phase) >= 1 && id(va_phase) <= 4);
+            if (talk) {
+              id(radio_st) = 3;                                 // розмова з помічником
+              id(radio_next_ms) = 0;
+            } else if ((id(radio_st) == 1 || id(radio_st) == 2) && !id(radio_cur).empty()) {
+              if (now - id(radio_t0) < 1500) return;            // щойно запущено — плеєр ще не встиг перейти в «грає»
+              id(radio_cur) = "";
+              if (id(radio_st) == 2 && mp->last_stream_finite() && id(media_on)) {
+                // 18.11 (медіатека): файл із карти дограв — наступний у теці; останній — тиша (книга дочитана — закладку геть)
+                auto &f = id(media_files);
+                if (id(media_idx) + 1 < (int) f.size()) {
+                  ESP_LOGI("radio", "медіатека: «%s» дограв — наступний", id(radio_name).c_str());
+                  id(media_start).execute(id(media_idx) + 1, 0);
+                } else {
+                  ESP_LOGI("radio", "медіатека: «%s» — останній у теці, кінець", id(radio_name).c_str());
+                  if (id(media_book)) id(sdcard)->media_mark(id(media_dir), "", -1);
+                  id(radio_on) = false;
+                  id(radio_st) = 0;
+                  id(radio_sw).publish_state(false);
+                  id(media_pct) = 100;
+                  // наступний «грати» — знову з першого файлу теки
+                  if (!f.empty()) id(radio_url) = "file:///sd" + id(media_dir) + "/" + f[0];
+                  id(media_idx) = 0;
+                }
+              } else if (id(radio_st) == 2 && mp->last_stream_finite()) {
+                // це був файл відомої довжини (з HA: музика з його медіатеки), і він дограв — не обрив: вимкнути, без повторів
+                ESP_LOGI("radio", "радіо «%s»: файл дограв — вимикаю", id(radio_name).c_str());
+                id(radio_on) = false;
+                id(radio_st) = 0;
+                id(radio_sw).publish_state(false);
+              } else {
+                const bool quick = id(radio_st) == 1 && now - id(radio_t0) < 4000 && !id(radio_via_ha) && !id(media_on);
+                failed(id(radio_st) == 2 ? "потік скінчився" : "потік не відкрився");
+                // пряма адреса відмовила одразу (панель не знає формату — AAC, плейлист; або сервер відмовив) — не чекати другої
+                // невдачі: наступна спроба за пів секунди вже через перекодування HA
+                if (quick && id(radio_on) && api::global_api_server->is_connected()) {
+                  id(radio_fail) = std::max(id(radio_fail), 2);
+                  id(radio_next_ms) = (now + 500) | 1;
+                }
+              }
+            } else {
+              if (id(radio_next_ms) == 0) id(radio_next_ms) = (now + 800) | 1;   // після оголошення чи розмови — пауза 0,8 с
+              if ((int32_t) (now - id(radio_next_ms)) >= 0) {
+                const bool ha = api::global_api_server->is_connected();
+                // адреса перекодування HA одноразова; пряму, що двічі не відкрилась, — теж через HA (він уміє AAC, HLS, HTTPS)
+                // (щойно отриману від HA адресу — radio_fresh — спершу спробувати)
+                const bool ask = ha && !id(radio_fresh) && !id(media_on) &&   // 18.11: файл із карти HA не перекодує
+                                 (id(radio_url).empty() || (id(radio_fail) >= 1 && id(radio_via_ha)) ||
+                                  (id(radio_fail) >= 2 && !id(radio_via_ha)));
+                if (ask) {
+                  if (id(radio_asked_ms) != 0 && now - id(radio_asked_ms) <= 10000) {
+                    id(radio_st) = 1;                             // чекаємо відповідь HA
+                  } else if (id(radio_asked_ms) != 0) {
+                    id(radio_asked_ms) = 0;
+                    failed("HA не дав адресу станції за 10 с");   // далі — за розкладом повторів
+                  } else {
+                    id(radio_asked_ms) = now | 1;
+                    id(radio_st) = 1;
+                    id(radio_ask_ha).execute(id(radio_name), (id(radio_via_ha) || id(radio_fail) >= 2) ? "ha" : "", id(radio_src));
+                  }
+                } else if (id(radio_url).empty()) {
+                  id(radio_on) = false;
+                  id(radio_st) = 5;
+                  id(radio_sw).publish_state(false);
+                  id(msg_show).execute("Радіо", "Немає зв'язку з Home Assistant, а станцію ще не обрано — радіо не ввімкнено.");
+                } else {
+                  id(radio_cur) = id(radio_url);
+                  id(radio_fresh) = false;
+                  id(radio_t0) = now;
+                  id(radio_play_ms) = 0;
+                  id(radio_next_ms) = 0;
+                  id(radio_asked_ms) = 0;
+                  id(radio_st) = 1;
+                  id(ann_local_ms) = 0;
+                  ESP_LOGI("radio", "радіо «%s»: відкриваю %s%s", id(radio_name).c_str(), id(radio_via_ha) ? "(через HA) " : "", id(radio_url).c_str());
+                  mp->make_call().set_media_url(id(radio_url)).set_announcement(true).perform();
+                }
+              }
+            }
+          }
+          id(radio_pub).execute();
+  # Т88 (10.11 22:2x): свій кінець фрази (duplex_i2s: під час оголошення — фраза людини поверх відлуння; у звичайній
+  # розмові — ~1 с тиші після мови) → «кінець звуку» в HA (VoiceAssistant::end_audio): HA розпізнає надіслане й відповідає
+  # без свого детектора мови (той під час мовлення панелі кінця фрази не бачив, а 21:44 і коротке «Стоп.» — 15 с тайм-ауту)
+  - interval: 50ms
+    then:
+      - lambda: |-
+          if (id(duplex)->take_phrase_end() == 0) return;
+          if (id(va).end_audio()) {
+            ESP_LOGI("voice", "%s: кінець фрази — свій (HA ще чекав)", id(va_barge) ? "перехоплення тиші" : "помічник");
+            if (!id(va_barge)) {   // як on_stt_vad_end: HA його тепер не пришле
+              id(va_evt_ms) = millis();
+              id(va_phase) = 2;
+              id(draw_voice).execute();
+            }
+          }
+  # підсумок віднімання луни за кожне мовлення панелі — у журнал і датчики HA (рівні до/після, обробка, пропуски)
+  - interval: 1s
+    then:
+      - lambda: |-
+          // 10.11 (падіння «сторож задач: loopTask, на ядрі 1 — mww»): задача слова-пробудження ESPHome має пріоритет 3, вищий
+          // за головний цикл (1). Коли вона не встигає (під час мовлення панелі: 2 слова + «стоп» + віднімання луни), то
+          // крутиться без пауз і головний цикл 5 с не отримує процесора — перезапуск. На рівних пріоритетах вони ділять ядро
+          // по черзі. Задачу ESPHome створює заново на кожен запуск слова — тож перевіряти щосекунди.
+          // 16.11 (Т158): тепер задача й створюється з пріоритетом 1, закріплена за ядром 1 (micro_wake_word.cpp) — ця
+          // перевірка лишається запобіжником.
+          {
+            TaskHandle_t h = xTaskGetHandle("mww");
+            if (h != nullptr && uxTaskPriorityGet(h) > 1) {
+              vTaskPrioritySet(h, 1);
+              ESP_LOGD("voice", "слово-пробудження: пріоритет задачі 1 (як головний цикл)");
+            }
+          }
+          static uint32_t snd_seq = 0;   // звіт кожного потоку динаміка (провали, шина) — і в HA, не лише в журнал
+          if (id(spk).report_seq() != snd_seq) {
+            snd_seq = id(spk).report_seq();
+            id(snd_last).publish_state(id(spk).short_report());
+          }
+          duplex_i2s::DuplexI2S::AecSummary s;
+          if (!id(duplex)->take_aec_summary(s)) return;
+          ESP_LOGI("voice", "відлуння: %.1f с, мікрофон %.1f → %.1f дБ (опора %.1f), придушено %.1f дБ, обробка блоку %u/%u мкс (сер./макс.), пропущено %u, перевантажено відліків %u",
+                   s.ms / 1000.0f, s.in_db, s.out_db, s.ref_db, s.cut_db, (unsigned) s.avg_us, (unsigned) s.max_us, (unsigned) s.dropped,
+                   (unsigned) s.clipped);
+          id(aec_cut).publish_state(s.cut_db);
+          id(aec_last).publish_state(str_sprintf("%.0f с: мікрофон %.0f → %.0f дБ (опора %.0f), придушено %.1f дБ; обробка %u/%u мкс; пропущено %u; без віднімання %u; перевантаж. %u",
+                                                 s.ms / 1000.0f, s.in_db, s.out_db, s.ref_db, s.cut_db, (unsigned) s.avg_us, (unsigned) s.max_us,
+                                                 (unsigned) s.dropped, (unsigned) s.skipped, (unsigned) s.clipped));
+  # слово-пробудження має слухати завжди, коли помічник вільний, мікрофон увімкнено й HA на зв'язку: якщо воно чомусь
+  # стоїть (після розмови, помилки, перепідключення) — увімкнути знову
+  - interval: 5s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return (!id(va).is_running() || id(va_phase) == 3) && !id(mww).is_running() && !id(mic_mute).state &&
+                     id(va_phase) != 6 && global_api_server->is_connected();
+          then:
+            - logger.log: {level: INFO, tag: voice, format: "слово-пробудження стояло — вмикаю"}
+            - script.execute: ww_start
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // Відповідь помічника звучить — це не «без подій» (08.11, власник: онлайн-помічник «весь ответ не проговаривает»):
+          // відповідь до 700 знаків звучить ~45 с, і сторож обривав її на 30-й секунді фразою «Помічник не відповів».
+          // Зависання самого відтворення ловить сторож оголошень (45 с без даних для динаміка).
+          if (id(va_phase) == 3 && (id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING ||
+                                    id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_PLAYING))
+            id(va_evt_ms) = millis();
+          if (id(va).is_running() && id(va_phase) >= 1 && id(va_phase) <= 3 && id(va_evt_ms) != 0 &&
+              millis() - id(va_evt_ms) > 30000) {
+            ESP_LOGW("voice", "помічник 30 с без подій — зупиняю");
+            id(va_evt_ms) = millis();
+            id(va).request_stop();
+            id(va_phase) = 4;
+            id(va_text) = "Помічник не відповів — спробуйте ще раз";
+            if (id(say_errors).state) { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(id(say_no_answer), true, false); }
+            id(draw_voice).execute();
+            id(talk_fail_hide).execute();
+            return;
+          }
+          // 10.11 (власник: «при долгом ответе происходит обрыв и сообщение о том что помощник не запустился»): фаза 3 —
+          // відповідь уже є; якщо ESPHome вважає розмову скінченою, а відповідь ще звучить, — це не «не запустився».
+          // Тоді нічого не робити (вікно закриє «тиша» плеєра); фраза про збій більше не перебиває довгу відповідь.
+          const bool speaking = id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING ||
+                                id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_PLAYING;
+          static uint32_t since = 0;
+          const bool waiting = id(va_phase) >= 1 && id(va_phase) <= 3 && !id(va).is_running() && !(id(va_phase) == 3 && speaking);
+          if (!waiting) { since = 0; return; }
+          if (since == 0) { since = millis(); return; }
+          if (millis() - since < 3000) return;
+          since = 0;
+          if (id(va_phase) == 3) {   // відповідь була й уже не звучить — просто закрити вікно, без «не запустився»
+            ESP_LOGI("voice", "відповідь скінчилась — закриваю вікно");
+            id(va_phase) = global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6;
+            id(draw_voice).execute();
+            return;
+          }
+          ESP_LOGW("voice", "помічник не запустився за 3 с — закриваю вікно");
+          id(va_phase) = 4;
+          id(va_text) = "Помічник не запустився — спробуйте ще раз";
+          if (id(say_errors).state) { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(id(say_no_start), true, false); }
+          id(draw_voice).execute();
+          id(talk_fail_hide).execute();
+          // Т87: двічі поспіль за 3 хв — голос завис (так було 10.11 19:20–19:28) — перезапуск панелі після фрази
+          {
+            const uint32_t nm = millis();
+            id(va_nostart_streak) = (id(va_nostart_ms) != 0 && nm - id(va_nostart_ms) < 180000) ? id(va_nostart_streak) + 1 : 1;
+            id(va_nostart_ms) = nm | 1;
+            if (id(va_nostart_streak) >= 2 && id(set_voice_selfheal).state) {
+              ESP_LOGW("voice", "помічник %d рази поспіль не запустився — самовідновлення: перезапуск панелі за 5 с", id(va_nostart_streak));
+              id(voice_selfheal_reboot).execute();
+            }
+          }
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(panel_media).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) return;
+          if (id(radio_live) || id(ann_start_ms) == 0) return;   // Т105: радіо — не оголошення (завмерлий потік ловить сторож радіо)
+          const uint32_t now = millis();
+          // 07.11 (власник: «при голосовом оповещении может просто замолкнуть, не сказав оповещение до конца»): Edge інколи
+          // спиняється посеред синтезу на 10–20 с; сторож на 15 с обривав оголошення і далі воно не продовжувалось. Тепер
+          // терпимо 45 с тиші, а якщо все ж обірвали — просимо HA повторити (script.panel_repeat) один раз.
+          if (now - id(ann_start_ms) < 45000) return;
+          const uint32_t last = id(spk).last_data_ms();
+          // last пише задача розбору звуку й може бути новішим за now — порівнювати лише зі знаком (14.11: інакше оголошення,
+          // довше за 45 с, могло бути хибно обірване як «без звуку»)
+          if (last != 0 && last > id(ann_start_ms) && (int32_t) (now - last) < 45000) return;
+          ESP_LOGW("voice", "плеєр: оголошення без звуку понад 45 с — зупиняю (синтез у HA завис?)%s",
+                   id(ann_retry) ? "" : ", прошу HA повторити");
+          id(ann_stop_ms) = now | 1;
+          id(ann_fail_why) = str_sprintf("оголошення без даних для динаміка %u с — зупинено", (unsigned) ((now - (last > id(ann_start_ms) ? last : id(ann_start_ms))) / 1000));
+          id(ann_fail_record).execute();
+          id(panel_media).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).set_announcement(true).perform();
+          id(ann_start_ms) = now;
+          if (!id(ann_local) && !id(ann_retry) && id(set_ann_retry).state && api::global_api_server->is_connected()) { id(ann_retry) = true; id(ann_repeat).execute(); }
+
+script:
+  # «Оголошення почалось» — те, що раніше робив on_announcement (13.11 винесено: коли оголошення перебиває радіо чи інше
+  # оголошення, стан плеєра не міняється і тригер мовчить — тоді це кличе сторож радіо)
+  - id: ann_begin
+    then:
+      - logger.log: {level: INFO, tag: voice, format: "плеєр: оголошення"}
+      - script.execute: mic_play_cap   # Т158 (17.11): на великій гучності — менша чутливість, щоб віднімання луни не зривалось
+      - script.execute: stop_word_sync
+      - lambda: |-
+          id(ann_start_ms) = millis() | 1;
+          id(ann_retry) = false;
+          // місцевий звук (дзвінок таймера, кліп помилки) — не сповіщення HA: якщо обірветься, просити HA повторити нічого
+          id(ann_local) = id(ann_local_ms) != 0 && millis() - id(ann_local_ms) < 1500;
+          id(ann_local_ms) = 0;
+      - script.execute: amp_on
+      - script.execute: update_led
+      # Т88 (власник: «команды тишины во время оповещения так и не работают»): «тишина», «замолчи»… без слова-пробудження
+      - if:
+          condition:
+            lambda: |-
+              return id(set_barge).state && !id(ann_local) && ((!id(va).is_running() && id(va_phase) == 0) || id(va_phase) == 3) &&
+                     !id(mic_mute).state && global_api_server->is_connected();
+          then:
+            - lambda: id(barge_starts) = 0;
+            - script.execute: barge_start
+      - if:
+          condition:
+            lambda: return id(st_wait_voice);
+          then:
+            - lambda: |-
+                id(st_wait_voice) = false;
+                id(st_text) += "\nГолос із Home Assistant: грає.";
+                pui::msg_text(id(st_text));
+  # ---------------------------------------------------------------- Т105: радіо
+  # Станцію задано (HA: дія radio_play; меню панелі — через HA). Сам потік відкриває сторож радіо, коли панель вільна.
+  - id: radio_start
+    mode: queued
+    parameters:
+      url: string
+      name: string
+      via_ha: bool
+    then:
+      - lambda: |-
+          if (url.empty()) return;
+          ESP_LOGI("radio", "радіо: станція «%s»%s", name.c_str(), via_ha ? " (через HA)" : "");
+          if (url.rfind("file://", 0) != 0) id(media_on) = false;   // 18.11: станція — вже не медіатека
+          if (name != id(radio_name)) id(radio_fail) = 0;   // та сама станція з новою адресою — лічильник невдач лишається
+          if (name != "з Home Assistant") id(radio_src) = "";   // станція зі списку — «чужої» адреси більше немає
+          id(radio_url) = url;
+          id(radio_name) = name;
+          id(radio_via_ha) = via_ha;
+          id(radio_fresh) = true;
+          id(radio_on) = true;
+          id(radio_asked_ms) = 0;
+          id(radio_next_ms) = millis() | 1;
+          if (id(radio_st) == 0 || id(radio_st) == 5) id(radio_st) = 1;
+          id(radio_sw).publish_state(true);
+          id(radio_station).publish_state(name);
+      - script.execute: radio_pub
+  # Увімкнути: остання станція (якщо її адреса пряма) або спитати HA (обрана там станція)
+  - id: radio_resume
+    then:
+      - lambda: |-
+          if (id(radio_on)) return;
+          id(radio_fail) = 0;
+          id(radio_asked_ms) = 0;
+          id(radio_next_ms) = millis() | 1;
+          id(radio_st) = 1;
+          if (id(radio_via_ha)) id(radio_url) = "";   // адреса перекодування одноразова — сторож спитає HA
+          id(radio_on) = true;
+          id(radio_sw).publish_state(true);
+          ESP_LOGI("radio", "радіо: увімкнено (%s)", id(radio_url).empty() ? "станцію спитаю в HA" : id(radio_name).c_str());
+      - script.execute: radio_pub
+  - id: radio_off
+    then:
+      - lambda: |-
+          if (id(radio_on)) ESP_LOGI("radio", "радіо: вимкнено");
+          // 18.11 (медіатека): «стоп» на файлі з карти — як пауза: наступний «грати» продовжить з цього місця (MP3), книга —
+          // ще й закладка
+          if (id(media_on) && id(radio_on) && id(radio_live) && !id(radio_cur).empty()) {
+            const int64_t off = std::max<int64_t>(0, audio::audio_file_pos.load() - 80 * 1024);
+            std::string base = id(radio_url);
+            const size_t h = base.rfind("#o=");
+            if (h != std::string::npos) base.resize(h);
+            if (!base.empty()) id(radio_url) = off > 0 ? base + "#o=" + to_string(off) : base;
+            auto &f = id(media_files);
+            if (id(media_book) && id(media_idx) >= 0 && id(media_idx) < (int) f.size())
+              id(sdcard)->media_mark(id(media_dir), f[id(media_idx)], off);
+          }
+          id(radio_on) = false;
+          id(radio_st) = 0;
+          id(radio_next_ms) = 0;
+          id(radio_sw).publish_state(false);
+          if (id(radio_live) && !id(radio_cur).empty()) {
+            id(ann_stop_ms) = millis() | 1;
+            id(radio_cur) = "";
+            id(panel_media)->make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).set_announcement(true).perform();
+          }
+      - script.execute: radio_pub
+  # панель → HA: увімкни станцію (порожня назва — обрану в HA); via «ha» — через перекодування HA
+  - id: radio_ask_ha
+    mode: queued
+    parameters:
+      station: string
+      via: string
+      src: string
+    then:
+      - logger.log: {level: INFO, tag: radio, format: "радіо: прошу в HA адресу станції «%s»%s", args: ["station.c_str()", 'via.empty() ? "" : " (через HA)"']}
+      - homeassistant.action:
+          action: script.radio_play
+          data:
+            station: !lambda return station;
+            via: !lambda return via;
+            url: !lambda return src;
+  # стан радіо — у HA, на значок у рядку стану й у меню (лише коли змінився)
+  - id: radio_pub
+    then:
+      - lambda: |-
+          static const char *const W[] = {"вимкнено", "підключаюсь", "грає", "чекає", "повтор", "не вдалося"};
+          const int st = std::max(0, std::min(5, id(radio_st)));
+          std::string t = W[st];
+          if (st != 0 && !id(radio_name).empty()) t += ": " + id(radio_name);
+          if (st == 4) t += str_sprintf(" (спроба %d)", id(radio_fail) + 1);
+          if (t == id(radio_pub_st)) return;
+          id(radio_pub_st) = t;
+          id(radio_state).publish_state(t);
+          // значок у рядку стану: зелений — грає, сірий — чекає (панель говорить), жовтий «дихає» — підключається чи повторює
+          pui::hide(pui::T_IC_RADIO, !id(radio_on));
+          pui::col(pui::T_IC_RADIO, st == 2 ? ${c_green} : (st == 3 ? ${c_dim} : ${c_yellow}));
+          pui::pulse(pui::T_IC_RADIO, st == 1 || st == 4, 70, 650);
+          id(update_led).execute();
+  - id: barge_start
+    mode: restart
+    then:
+      - delay: 1500ms
+      - lambda: |-
+          if (id(barge_pending) && millis() - id(barge_t0) > 60000) { id(barge_pending) = false; id(va_barge) = false; }   // HA так і не закрив
+          if (id(va_phase) == 3 && id(va).is_running() && !id(va_barge) && id(set_barge).state) {
+            ESP_LOGI("voice", "перехоплення тиші: відповідь звучить — відпускаю розмову, плеєр догравує");
+            id(va).release_response();
+          }
+      - delay: 250ms
+      - if:
+          condition:
+            lambda: |-
+              return id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING && !id(va).is_running() && !id(barge_pending) &&
+                     (id(va_phase) == 0 || id(va_phase) == 3) && id(set_barge).state && global_api_server->is_connected();
+          then:
+            - lambda: |-
+                id(va_barge) = true;
+                id(barge_pending) = true;
+                id(barge_t0) = millis();
+                ESP_LOGI("mem", "перехоплення: внутр. %u КБ (блок %u), DMA %u КБ (блок %u)",
+                         (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+                         (unsigned) (heap_caps_get_free_size(MALLOC_CAP_DMA) / 1024), (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
+                id(barge_starts)++;
+                id(barge_active).publish_state(true);
+                ESP_LOGI("voice", "перехоплення тиші: слухаю без слова (%d)", id(barge_starts));
+            # 10.11 21:00: автопідсилення HA (31 дБ повної шкали) тягло тихий залишок відлуння (−55 дБ) до рівня мови — HA не бачив
+            # кінця фрази, поки панель говорить («Замовкни» так і не розпізнало). Для перехоплення — без підсилення й без ×2;
+            # звичайні налаштування повертаються, щойно перехоплення почало слухати (налаштування йдуть у HA при старті)
+            - lambda: |-
+                id(duplex)->set_va_gate(true);
+            # конвеєр другого слова («Розумний»): Groq чує точні слова (Speech-to-Phrase звів би будь-яку мову до фрази каталогу)
+            - voice_assistant.start:
+                wake_word: !lambda 'return id(ww2_name);'
+  - id: voice_selfheal_reboot   # Т87: дати договорити «не запустився», позначити причину, перезапуститись
+    mode: single
+    then:
+      - delay: 5s
+      - lambda: |-
+          panel::selfheal_mark() = 0x5E1F4EA1u;
+          App.safe_reboot();
+  # Тиша плеєра після оголошення: чи звучало воно. Сповіщення, що «грало» 0,03–0,4 с і не дало звуку (07–08.11 так пропали
+  # 7 сповіщень, серед них тривоги: панель починала їх через 18 с після запиту HA й одразу замовкала), — попросити HA
+  # сказати ще раз (script.panel_repeat). Не під час розмови з помічником, не після зупинки самою панеллю (слово, кнопка,
+  # дотик), не для місцевих звуків панелі, не частіше раз на 2 хв.
+  - id: ann_idle_check
+    mode: restart
+    then:
+      - delay: 1500ms
+      - lambda: |-
+          const uint32_t idle = id(ann_idle_ms), st = id(ann_start_ms), last = id(spk).last_data_ms();
+          if (st == 0) return;
+          // за ці 1,5 с почалось наступне оголошення — його розбере його ж тиша
+          const auto ps = id(panel_media).state;
+          if (ps == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || ps == media_player::MEDIA_PLAYER_STATE_PLAYING) return;
+          id(ann_start_ms) = 0;                                          // це оголошення розібрано — двічі не рахувати
+          if (last != 0 && last - st < 0x80000000u) return;              // дані для динаміка після початку були — не збій
+          if (id(ann_stop_ms) != 0 && idle - id(ann_stop_ms) < 5000) return;
+          if (id(ann_idle_va)) return;                                    // відповідь помічника — її перевіряє answer_no_voice
+          // будь-яке оголошення, що скінчилось без жодного байта звуку, — збій, хоч скільки «грало» (перевірка
+          // неіснуючим файлом: «грало» 40 с і закрилось само — ні межа 2 с, ні сторож 45 с цього не ловили)
+          id(ann_fail_why) = str_sprintf("%s без звуку: «грало» %.1f с", id(ann_local) ? "місцевий звук" : "оголошення", (idle - st) / 1000.0f);
+          id(ann_fail_record).execute();
+          if (id(ann_local)) return;
+          const uint32_t now = millis();
+          if (id(ann_fail_ms) != 0 && now - id(ann_fail_ms) < 120000) return;
+          if (!id(set_ann_retry).state || !api::global_api_server->is_connected()) return;
+          ESP_LOGW("voice", "плеєр: оголошення скінчилось за %u мс без звуку — прошу HA повторити", (unsigned) (idle - st));
+          id(ann_fail_ms) = now | 1;
+          id(ann_repeat).execute();
+  # обірване сторожем оголошення — через 2 с попросити HA сказати його ще раз (script.panel_repeat: останнє сповіщення/відповідь)
+  - id: ann_repeat
+    mode: restart
+    then:
+      - delay: 2s
+      - homeassistant.action:
+          action: script.turn_on
+          data:
+            entity_id: script.panel_repeat
+  - id: ww_start
+    mode: restart
+    then:
+      # у момент on_end / on_error помічник ще «працює» — без паузи умова нижче не пускала, і слово-пробудження
+      # після першої ж розмови лишалось вимкненим (04.11)
+      - delay: 500ms
+      # 10.11 (власник: «команды об остановке и тишине не принимает» — під час довгої відповіді «последние новости»):
+      # поки помічник ПРОГОВОРЮЄ відповідь, ESPHome вважає його зайнятим (STREAMING_RESPONSE), і слово-пробудження тут
+      # не вмикалось — ні «стоп», ні «Окей Набу» до кінця відповіді не чулись. Тепер слухати і у фазі «відповідаю» (3).
+      - if:
+          condition:
+            and:
+              - lambda: return !id(va).is_running() || id(va_phase) == 3;
+              - switch.is_off: mic_mute
+              - lambda: return id(va_phase) != 6;
+          then:
+            - lambda: id(va).set_use_wake_word(false);
+            - micro_wake_word.start:
+  - id: ww_stop
+    then:
+      - micro_wake_word.stop:
+  # «Стоп» без слова-пробудження: модель слухає лише поки панель говорить (оголошення, відповідь, дзвінок таймера) і
+  # вимикач «Стоп без слова-пробудження» увімкнено. Решту часу вимкнена — не займає пам'ять і не спрацьовує випадково.
+  # 16.11 (Т158): модель «стоп» завантажити заздалегідь, раз після запуску: інакше вона вантажилась на початку першого
+  # оголошення — до 0,9 с без розпізнавання. Вимкнена модель тепер лишається в пам'яті (micro_wake_word/streaming_model.cpp)
+  # — далі вмикається миттєво. 1,5 с «стоп» чути й без мовлення панелі — «стоп» у тиші нічого не зупиняє.
+  - id: ww_stop_preload
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              static bool done = false;
+              if (done) return false;
+              done = true;
+              return true;
+          then:
+            - wait_until:
+                condition:
+                  lambda: return id(mww).is_running();
+                timeout: 30s
+            - lambda: |-
+                if (!id(ww_stopword)->is_enabled()) {
+                  id(ww_stopword)->enable();
+                  ESP_LOGI("voice", "«стоп»: модель — у пам'ять заздалегідь");
+                }
+            - delay: 1500ms
+            - script.execute: stop_word_sync
+  - id: stop_word_sync
+    then:
+      - lambda: |-
+          const auto st = id(panel_media)->state;
+          const bool playing = st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || st == media_player::MEDIA_PLAYER_STATE_PLAYING;
+          // Т105 (13.11): радіо — не мовлення панелі. «Стоп» поверх музики не слухати (спів і мова в ефірі дали б хибні зупинки;
+          // 12.11 заміри: поверх музики це слово однаково не розпізнається), а обидва слова-пробудження лишаються — як у тиші.
+          const bool speaking = playing && !id(radio_live);
+          const bool want = speaking && id(stop_word_on).state;
+          // 10.11: три моделі (2 слова + «стоп») разом із відніманням луни ядро не тягне (буфер слова скидався кілька разів
+          // на секунду, хибний «стоп», а з пріоритетом 3 — падіння сторожа задач). Поки панель говорить, при «обидва» —
+          // лише «Окей Набу» + «стоп»; Hey Jarvis — після. Базовий enable/disable StreamingModel — без запису у флеш
+          // (WakeWordModel::enable зберігає вибір у налаштуваннях).
+          // обидва слова задано — на час мовлення лишити слово для команд, призупинити слово онлайн-помічника
+          // 13.11: якщо обидва слова — те саме (у власника обидва «Alexa»), призупиняти нічого: раніше на час мовлення вимикалась
+          // ЄДИНА модель слова — і посеред оголошення чи відповіді слово-пробудження не чулось зовсім
+          if (!id(ww1_name).empty() && !id(ww2_name).empty() && id(ww1_name) != id(ww2_name)) {
+            micro_wake_word::WakeWordModel *m2 = nullptr;
+            if (id(ww2_name) == "Okay Nabu") m2 = id(ww_nabu);
+            else if (id(ww2_name) == "Hey Jarvis") m2 = id(ww_jarvis);
+            else if (id(ww2_name) == "Hey Mycroft") m2 = id(ww_mycroft);
+            else if (id(ww2_name) == "Alexa") m2 = id(ww_alexa);
+            const bool on2 = !speaking;
+            if (m2 != nullptr && m2->is_enabled() != on2) {
+              if (on2) m2->micro_wake_word::StreamingModel::enable();
+              else m2->micro_wake_word::StreamingModel::disable();
+            }
+          }
+          // 16.11 (Т158): поки панель говорить — без VAD (процесор — розпізнавачу; поверх свого голосу VAD однаково «чує мову»)
+          id(mww).set_vad_bypass(speaking);
+          if (want == id(ww_stopword)->is_enabled()) return;
+          if (want) id(ww_stopword)->enable(); else id(ww_stopword)->disable();
+          ESP_LOGI("voice", "«стоп» без слова: %s", want ? "слухаю, поки панель говорить" : "вимкнено");
+  - id: amp_on
+    then:
+      - if:
+          condition:
+            lambda: return !id(amp_quiet);
+          then:
+            - switch.turn_on: amp_en
+  # Т103 (12.11): підсилювач увімкнений, коли щось грає АБО екран не пригашено й увімкнено звуки дотиків/меню (щоб перше ж
+  # клацання було чути — підсилювач прокидається ~0,1 с); інакше вимкнений (уночі й на пригашеному екрані — тиша й без шипіння)
+  - id: amp_sync
+    then:
+      - lambda: |-
+          const auto st = id(panel_media)->state;
+          const bool playing = st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING || st == media_player::MEDIA_PLAYER_STATE_PLAYING;
+          const bool ui = !id(bl_dark) && (id(set_touch_snd).state || id(set_menu_snd).state);
+          // 15.11: і поки йде замір кімнати («Під кімнату» — тони повз плеєр)
+          // 16.11 (власник: «звук активности ассистента при вызове не всегда срабатывает»): і поки йде розмова з помічником
+          // (фази 1–4). На пригашеному екрані підсилювач вимкнений: сигнал «слухаю» вмикав його й чекав 120 мс, а цей скрипт
+          // (викликається щосекунди й на кожну зміну) тим часом вимикав — і сигнал ішов у вимкнений підсилювач
+          const bool va = id(va_phase) >= 1 && id(va_phase) <= 4;
+          const bool want = !id(amp_quiet) && (playing || id(duplex)->chime_busy() || ui || va || id(spk).room().busy());
+          if (want != id(amp_en).state) { if (want) id(amp_en).turn_on(); else id(amp_en).turn_off(); }
+  - id: touch_click
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: return !id(amp_en).state;
+          then:
+            - script.execute: amp_on
+            - delay: 120ms
+      - lambda: |-
+          static const uint16_t hz[] = {2600};
+          static const uint16_t ms[] = {9};
+          id(duplex)->chime(hz, ms, 1, 0.05f);
+  # 16.11 (Т159): сигнали помічника — тим самим генератором панелі (duplex_i2s::chime: без HA й без гучності плеєра), як клацання
+  - id: va_chime
+    mode: restart
+    parameters:
+      start: bool
+    then:
+      - if:
+          condition:
+            lambda: return id(va_chime_on).state;
+          then:
+            - if:
+                condition:
+                  lambda: return !id(amp_en).state;
+                then:
+                  - script.execute: amp_on
+                  - delay: 120ms
+            - lambda: |-
+                static const uint16_t up[] = {880, 1320}, dn[] = {1320, 880}, ms_up[] = {70, 90}, ms_dn[] = {60, 90};
+                if (start) id(duplex)->chime(up, ms_up, 2, 0.10f);
+                else id(duplex)->chime(dn, ms_dn, 2, 0.08f);
+            # замір: чи дійшов сигнал до кодека (RMS за 3 вікна по 100 мс) — у журнал; «не чути» тоді видно без вух
+            - delay: 260ms
+            - lambda: |-
+                uint16_t tx, ref, mic;
+                id(duplex)->peaks(3, tx, ref, mic);
+                ESP_LOGI("voice", "сигнал помічника «%s»: ЦАП %u, відгук кодека %u, мікрофон %u%s", start ? "слухаю" : "перестав слухати",
+                         tx, ref, mic, id(amp_en).state ? "" : " (підсилювач вимкнено)");
+  - id: menu_click
+    mode: restart
+    parameters:
+      open: bool
+    then:
+      - if:
+          condition:
+            lambda: return !id(amp_en).state;
+          then:
+            - script.execute: amp_on
+            - delay: 120ms
+      - lambda: |-
+          static const uint16_t up[] = {1300, 1950}, dn[] = {1950, 1300}, ms[] = {40, 60};
+          id(duplex)->chime(open ? up : dn, ms, 2, 0.06f);
+  # Кнопка «Говорити» (власник 04.11: «при нажатии на микрофон в панели, ничего не происходит» — кнопка «Мікрофон» лише
+  # вимикала слухання слова, а розмови не починала). Натиск — помічник слухає без слова-пробудження, вікно «Слухаю…»
+  # одразу; ще натиск під час розмови — зупинити. Слухання слова вимкнено — мікрофон вмикається лише на цю розмову.
+  - id: talk
+    then:
+      - lambda: |-
+          ESP_LOGI("voice", "кнопка «Говорити»: помічник %s (%s, %u с), фаза %d, слово %s, HA %s", id(va).is_running() ? "працює" : "вільний",
+                   id(va).state_name(), (unsigned) (id(va).state_age_ms() / 1000), id(va_phase),
+                   id(mww).is_running() ? "слухає" : "стоїть", global_api_server->is_connected() ? "є" : "немає");
+          id(va_evt_ms) = millis();
+          // Т99 (12.11, власник: «при ручном вызове помощника ничего не происходило… ничего не выводил на экран»): помічник
+          // «працює», а розмови на екрані немає (фаза 0/5/6) — це завислий стан, а не розмова. Раніше натиск слав йому лише
+          // «стоп», і так до перезапуску. Тепер — скинути й слухати.
+          if (id(va).is_running() && !id(va_barge) && (id(va_phase) == 0 || id(va_phase) >= 5))
+            id(va).force_idle("кнопка «Говорити»: зайнятий без розмови на екрані", false);
+      - if:
+          condition:
+            # Т111: розмова, що вже закінчується (мікрофон вимикається ~0,1 с після «стоп»), — не «працює»: натиск у цю
+            # мить починає нову (компонент почне її, щойно звільниться), а не шле ще один «стоп» у нікуди
+            lambda: return id(va).is_running() && !id(va).is_ending();
+          then:
+            - logger.log: {level: INFO, tag: voice, format: "кнопка «Говорити»: зупиняю розмову"}
+            - voice_assistant.stop:
+          else:
+            - if:
+                condition:
+                  lambda: return global_api_server->is_connected();
+                then:
+                  - logger.log: {level: INFO, tag: voice, format: "кнопка «Говорити»: слухаю"}
+                  - if:
+                      condition:
+                        media_player.is_announcing: panel_media
+                      then:
+                        - lambda: id(ann_stop_ms) = millis() | 1;
+                        - media_player.stop:
+                            id: panel_media
+                            announcement: true
+                  - micro_wake_word.stop:
+                  - if:
+                      condition:
+                        switch.is_on: mic_mute
+                      then:
+                        - microphone.unmute: mic
+                        - microphone.unmute: mic_va
+                        - lambda: id(talk_unmuted) = true;
+                  - lambda: |-
+                      id(va_phase) = 1;
+                      id(va_text) = "";
+                      pui::flag(pui::F_ONLINE, id(va_online));
+                  - script.execute: draw_voice
+                  # кнопка ✦ (онлайн-помічник): фраза слова «Hey Jarvis» — HA бере конвеєр другого слова («Розумний»);
+                  # порожня — звичайний помічник
+                  - voice_assistant.start:
+                      wake_word: !lambda 'return id(va_online) ? id(ww2_name) : std::string("");'
+                else:
+                  - logger.log: {level: WARN, tag: voice, format: "кнопка «Говорити»: HA не на зв'язку"}
+                  - lambda: |-
+                      id(va_phase) = 4;
+                      id(va_text) = "Немає зв'язку з Home Assistant";
+                      // 18.11 (Т170, крок 4): голос без HA — стан фразами з карти («Немає зв'язку… Зараз… Заряд… Світла
+                      // немає…»); пакета чи вимикача немає — як було, лише «Немає зв'язку» з прошивки
+                      if (id(set_voice_off).state && id(sdcard)->voice_count() > 0) id(vo_say_status).execute();
+                      else if (id(say_errors).state) { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(id(say_no_ha), true, false); }
+                  - script.execute: draw_voice
+                  - delay: 2500ms
+                  - lambda: |-
+                      if (id(va_phase) == 4) id(va_phase) = global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6;
+                  - script.execute: draw_voice
+  # Відповідь прийшла текстом, а голосу так і не було (08.11: без інтернету Edge мовчить; автоперехід на Ладу власник
+  # вимкнув — «ни в одном варианте нет правильного произношения»): фраза Поліни з пам'яті панелі (з 12.11, Т100 — «Не вдалося
+  # отримати голос відповіді…», без «чи є інтернет?»: звук здебільшого не діставала сама панель), а текст відповіді лишається
+  # на екрані 15 с. Пауза 400 мс — щоб вимкнення підсилювача з on_idle (через 300 мс) не з'їло фразу.
+  # Запис збою оголошення в HA (08.11): що сталося, коли, внутрішня пам'ять, Wi-Fi, і хвіст журналу за останні 30 с
+  # (помилки читання потоку, HTTP, декодера, звіт динаміка) — щоб знайти причину оголошень, що «грали» 0,03–0,4 с
+  # через 18 с після запиту HA (07–08.11)
+  - id: ann_fail_record
+    mode: queued
+    then:
+      - lambda: |-
+          id(ann_fail_cnt)++;
+          const uint32_t now = millis();
+          std::string t = "?";
+          auto tm = id(ha_time).now();
+          if (tm.is_valid()) t = tm.strftime("%d.%m %H:%M:%S");
+          int rssi = 0;
+          wifi_ap_record_t ap;
+          if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) rssi = ap.rssi;
+          std::string info = str_sprintf("%s · %s · пам'ять %.1f КБ (мін %.1f, блок %.1f), DMA %.1f (блок %.1f) · Wi-Fi %d дБм · №%u", t.c_str(),
+              id(ann_fail_why).c_str(), heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024.0f,
+              heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024.0f, heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024.0f,
+              heap_caps_get_free_size(MALLOC_CAP_DMA) / 1024.0f, heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024.0f,
+              rssi, (unsigned) id(ann_fail_cnt));
+          // Т100: спершу помилки й попередження (E/W — причина, напр. «HTTP: з'єднання не відкрилось…»), потім решта; раніше
+          // хвіст за 30 с обрізався спереду — і саме причина пропадала («…rror.»)
+          std::string tail, rest;
+          for (const auto &e : id(log_tail)) {
+            const size_t b = e.find('|');
+            const uint32_t ms = (uint32_t) strtoul(e.c_str(), nullptr, 10);
+            if (now - ms > 30000) continue;
+            const std::string line = str_sprintf("−%.1f с ", (now - ms) / 1000.0f) + e.substr(b + 1);
+            const bool err = e.size() > b + 2 && (e[b + 1] == 'E' || e[b + 1] == 'W') && e[b + 2] == ' ';
+            std::string &dst = err ? tail : rest;
+            if (!dst.empty()) dst += " ‖ ";
+            dst += line;
+          }
+          if (!rest.empty()) tail += (tail.empty() ? "" : " ‖ ") + rest;
+          if (tail.empty()) tail = "(за 30 с у журналі нічого)";
+          // HA приймає стан до 255 байтів; кирилиця — 2 байти, «‖», «−», «…» — 3: різати лише між символами
+          auto cut_end = [](std::string &x, size_t n) {
+            if (x.size() <= n) return;
+            x.resize(n);
+            size_t i = x.size(), k = 0;
+            while (i > 0 && (((uint8_t) x[i - 1]) & 0xC0) == 0x80) { i--; k++; }
+            if (i == 0) { x.clear(); return; }
+            const uint8_t lead = (uint8_t) x[i - 1];
+            const size_t need = lead >= 0xF0 ? 3 : (lead >= 0xE0 ? 2 : (lead >= 0xC0 ? 1 : 0));
+            if (k < need) x.resize(i - 1);
+          };
+          cut_end(info, 250);
+          if (tail.size() > 250) {   // Т100: тепер спереду причина — різати кінець, а не початок
+            cut_end(tail, 246);
+            tail += "…";
+          }
+          ESP_LOGW("voice", "збій оголошення: %s", info.c_str());
+          id(ann_fail_info).publish_state(info);
+          id(ann_fail_log).publish_state(tail);
+          id(ann_fail_n).publish_state(id(ann_fail_cnt));
+  - id: answer_no_voice
+    mode: restart
+    then:
+      # Т100 (12.11, власник: «дисплейный модуль сообщал о недоступности голосового помощника и просьбой проверить интернет,
+      # хотя все было исправно»): 12.11 00:05–00:30 удома 4 відповіді з 6 без звуку, а файл у HA був готовий за 2 с — не
+      # діставала панель. Спершу — ще раз та сама адреса (HA тепер віддає готовий файл з кешу); лише потім — фраза, і без
+      # «чи є інтернет»: інтернет тут ні до чого.
+      - if:
+          condition:
+            lambda: 'return !id(va_tts_retried) && !id(va_tts_url).empty() && global_api_server->is_connected();'
+          then:
+            - lambda: |-
+                id(va_tts_retried) = true;
+                ESP_LOGW("voice", "голос відповіді не дійшов — ще раз та сама адреса");
+                id(ann_fail_why) = "відповідь помічника без голосу — повторюю";
+                id(ann_fail_record).execute();
+            - delay: 700ms
+            - lambda: |-
+                id(va_phase) = 3;
+                id(va_wait_idle) = true;
+                id(va_tts_ms) = millis() | 1;
+                id(ann_local_ms) = 0;
+                id(panel_media)->make_call().set_media_url(id(va_tts_url)).set_announcement(true).perform();
+            - script.execute: draw_voice
+          else:
+            - script.execute: answer_no_voice_final
+  - id: answer_no_voice_final
+    mode: restart
+    then:
+      - lambda: |-
+          ESP_LOGW("voice", "відповідь без голосу й після повтору: фраза з пам'яті, текст лишається");
+          id(ann_fail_why) = "відповідь помічника без голосу";
+          id(ann_fail_record).execute();
+          id(va_phase) = 4;
+          id(va_text) = id(va_text) + "\n\n(голос відповіді не вдалося отримати з Home Assistant)";
+      - script.execute: draw_voice
+      - delay: 400ms
+      - lambda: 'if (id(say_errors).state) { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(id(say_tts_fail), true, false); }'
+      - delay: 15s
+      - lambda: |-
+          if (id(va_phase) == 4) id(va_phase) = global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6;
+      - script.execute: draw_voice
+  # закрити вікно голосу дотиком: зупинити розмову (якщо йде) і сховати вікно
+  - id: talk_fail_hide
+    mode: restart
+    then:
+      - delay: 2500ms
+      - lambda: |-
+          if (id(va_phase) == 4) id(va_phase) = global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6;
+      - script.execute: draw_voice
+      - script.execute: ww_start
+  - id: talk_close
+    then:
+      - logger.log: {level: INFO, tag: voice, format: "вікно голосу закрито дотиком"}
+      - if:
+          condition:
+            voice_assistant.is_running:
+          then:
+            - voice_assistant.stop:
+      - if:
+          condition:
+            media_player.is_announcing: panel_media
+          then:
+            - lambda: id(ann_stop_ms) = millis() | 1;
+            - media_player.stop:
+                id: panel_media
+                announcement: true
+      - script.execute: talk_remute
+      - lambda: |-
+          id(va_phase) = global_api_server->is_connected() ? (id(mic_mute).state ? 5 : 0) : 6;
+          id(va_text) = "";
+      - script.execute: draw_voice
+      - script.execute: ww_start
+  - id: talk_remute
+    then:
+      - if:
+          condition:
+            lambda: return id(talk_unmuted);
+          then:
+            - lambda: id(talk_unmuted) = false;
+            - if:
+                condition:
+                  switch.is_on: mic_mute
+                then:
+                  - microphone.mute: mic
+                  - microphone.mute: mic_va
+  - id: sound_test
+    mode: restart
+    then:
+      - lambda: |-
+          id(st_floor) = id(duplex)->mic_floor(8);
+          id(st_wait_voice) = false;
+          id(st_text) = "Дзвіночок із динаміка…";
+          id(msg_show).execute("Тест звуку", id(st_text));
+      - script.execute: amp_on
+      - delay: 120ms
+      - lambda: |-
+          static const uint16_t hz[] = {784, 988, 1175, 1568};
+          static const uint16_t ms[] = {170, 170, 170, 450};
+          id(duplex)->chime(hz, ms, 4, 0.22f);
+      - delay: 1200ms
+      - lambda: |-
+          uint16_t tx, ref, mic;
+          id(duplex)->peaks(10, tx, ref, mic);
+          const int fl = id(st_floor);
+          const bool dac = ref > 200;
+          const bool heard = mic > std::max(3 * fl, fl + 120);
+          ESP_LOGI("voice", "тест звуку: ЦАП %u, відгук кодека %u, мікрофон %u (тиша %d)", tx, ref, mic, fl);
+          id(st_text) = std::string("Дзвіночок: ") + (dac ? "сигнал дійшов до кодека" : "НЕ дійшов до кодека") +
+                        "; " + (heard ? str_sprintf("мікрофон чує динамік (%u проти %d у тиші)", mic, fl)
+                                      : str_sprintf("мікрофон НЕ чує динаміка (%u, у тиші %d)", mic, fl)) + ".";
+          pui::msg_text(id(st_text));
+      - if:
+          condition:
+            api.connected:
+          then:
+            - lambda: |-
+                id(st_wait_voice) = true;
+                id(st_text) += "\nГолос: прошу в Home Assistant…";
+                pui::msg_text(id(st_text));
+            - homeassistant.action:
+                action: script.turn_on
+                data:
+                  entity_id: script.panel_sound_test
+            - delay: 15s
+            - if:
+                condition:
+                  lambda: return id(st_wait_voice);
+                then:
+                  - lambda: |-
+                      id(st_wait_voice) = false;
+                      id(st_text) += "\nГолос: за 15 с звук із HA не прийшов.";
+                      pui::msg_text(id(st_text));
+          else:
+            - lambda: |-
+                id(st_text) += "\nГолос: Home Assistant не на зв'язку — перевірено лише дзвіночок.";
+                pui::msg_text(id(st_text));
+      - script.execute: amp_sync   # Т103: вимкнути підсилювач, лише якщо екран пригашено й нічого не грає
+
+binary_sensor:
+  # Т88: HA (online_assistant) бачить, що помічник слухає без слова під час оголошення, — приймає лише фрази тиші
+  - platform: template
+    id: barge_active
+    name: "Barge-in"
+    icon: mdi:account-voice-off
+    entity_category: diagnostic

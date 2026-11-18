@@ -1,0 +1,10 @@
+{#- Обгортка (HA 2026.9 не приймає «none» від числового шаблону): значення — як у valid_battery_power.j2, «немає значення» — через доступність (avail/valid_battery_power.j2). -#}
+{%- set v -%}
+{#- Перевірена потужність батареї, Вт: межі −6000…3500 (від'ємна — розряд). При наявній мережі −40…0 Вт — це один
+    крок вимірювання струму (1,4 А × ~25 В), батарея насправді не віддає, показуємо 0. -#}
+{%- set v = states('sensor.anenji_4200_protocol_1_battery_power') -%}
+{%- if is_number(v) and -6000 <= v | float <= 3500 -%}
+{%- set p = v | float -%}
+{%- if is_state('binary_sensor.grid_available', 'on') and not is_state('sensor.anenji_4200_protocol_1_operating_mode', 'Off-Grid') and -40 < p < 0 -%}0{%- else -%}{{ p | round(0) | int }}{%- endif -%}
+{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{%- set v = v | trim -%}{{ v if v not in ['None', 'none', '', 'unknown', 'unavailable'] else 0 }}

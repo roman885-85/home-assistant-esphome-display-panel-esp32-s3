@@ -1,0 +1,12 @@
+{#- Лічильник автомата на вводі для «Енергії», кВт·год — без збоїв зв'язку: невелике зменшення (збій) — тримає
+    попереднє значення, справжнє обнулення (менше половини попереднього) — приймає, і HA почне новий цикл.
+    Автомат недоступний (без мережі він без живлення, або збій зв'язку) — тримає останнє показання: з мережі тоді
+    нічого не береться, а «Енергія» не пише «недоступний». Останнє показання — власний стан, а після перезапуску HA —
+    last_valid_state добового лічильника sensor.grid_import_energy_today (це те саме показання, тож спаду, який HA
+    прийняв би за новий цикл, не буде). Доступність — avail/grid_import_energy.j2. Історія до 03.11.2026 20:42 UTC
+    перенесена з хмарного sensor.breaker_total_energy (tools/breaker_local.py). -#}
+{%- set v = states('sensor.breaker_energy') | float(0) -%}
+{%- set p = this.state | float(0) if this is defined and this.state is defined else 0 -%}
+{%- if p <= 0 -%}{%- set p = state_attr('sensor.grid_import_energy_today', 'last_valid_state') | float(0) -%}{%- endif -%}
+{%- if v <= 0 -%}{{ p | round(2) }}
+{%- else -%}{{ (p if (p > 0 and p * 0.5 <= v < p) else v) | round(2) }}{%- endif -%}

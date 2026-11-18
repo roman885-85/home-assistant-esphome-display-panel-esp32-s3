@@ -1,0 +1,6 @@
+{#- Обгортка (HA 2026.9 не приймає «none» від числового шаблону): значення — як у battery_charge_power.j2, «немає значення» — через доступність (avail/battery_charge_power.j2). -#}
+{%- set v -%}
+{#- Потужність заряду батареї, Вт; межі 0–3500. -#}
+{%- set p = states('sensor.inv_battery_power') -%}
+{%- if is_number(p) -%}{{ [[p | float, 0] | max, 3500] | min | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{%- set v = v | trim -%}{{ v if v not in ['None', 'none', '', 'unknown', 'unavailable'] else 0 }}

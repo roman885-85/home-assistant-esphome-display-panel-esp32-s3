@@ -1,0 +1,6 @@
+{%- set i = states('sensor.inv_battery_current') -%}
+{%- if not is_number(i) -%}{{ none }}
+{%- elif i | float > 2 -%}Заряджається
+{%- elif i | float < -1.5 -%}Розряджається
+{%- elif is_state('binary_sensor.grid_available', 'on') -%}Підтримка заряду від мережі
+{%- else -%}Очікування{%- endif -%}

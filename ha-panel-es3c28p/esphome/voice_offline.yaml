@@ -1,0 +1,245 @@
+# 18.11.2026 (Т170, крок 4; власник: «графики и панели затем сразу голос офлайн»): голос без HA. Фрази — з карти
+# (components/panel_sd: пакет /panel/voice/voice.pvp, tools/voice_pack.py — голос сповіщень HA, Поліна), панель складає
+# речення сама й грає своїм плеєром (play_file — як фрази з прошивки), тож говорить і без HA, і без інтернету.
+#
+# Коли говорить сама (вимикач «Голос без HA», у години озвучки HA — notify_voice_from…until, і якщо «Озвучувати сповіщення»
+# не вимкнено; години й вимикач панель пам'ятає й без HA):
+#  - HA немає 2 хв — «Немає зв'язку з Хоум Асистантом»; повернувся — «Зв'язок … відновлено» (лише після першого);
+#  - поки HA немає, світло — за BMS напряму: розряд понад 0,8 А 45 с — «Світло зникло», знову не розряджається 45 с —
+#    «Світло з'явилось» (з HA — його ж дані; оголошує тоді HA, не панель);
+#  - поки HA немає, заряд батареї впав нижче 30, 20, 10 % — «Увага! Заряд батареї … відсотків».
+# На вимогу: «Говорити» / слово-пробудження без HA — стан («Немає зв'язку… Зараз … Заряд батареї … Світла немає …»);
+# меню «Голос» → «Сказати стан» — той самий стан будь-коли (перевірка).
+
+globals:
+  - id: vo_lost_ms        # коли зник зв'язок з HA (millis | 1; 0 — є)
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_ha_said        # про втрату HA сказано (тоді й про повернення)
+    type: bool
+    initial_value: 'false'
+  - id: vo_grid           # світло: −1 невідомо, 0 немає, 1 є (з HA, а без нього — за BMS)
+    type: int
+    initial_value: '-1'
+  - id: vo_out_since      # коли зникло світло (epoch; 0 — невідомо)
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_dis_ms         # з якого моменту BMS розряджається (millis | 1)
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_chg_ms         # з якого моменту не розряджається
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_low_said       # останній оголошений поріг заряду (100 — жодного)
+    type: int
+    initial_value: '100'
+  - id: vo_play_ms        # коли запущено фразу з карти (millis | 1; 0 — не грає)
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_pending        # фраза чекає, поки плеєр і помічник звільняться (до 60 с)
+    type: std::string
+  - id: vo_pending_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: vo_pending_force  # на вимогу (стан): і поверх радіо
+    type: bool
+    initial_value: 'false'
+  - id: vo_from_min       # години озвучки HA (хвилини доби); пам'ятаються й без HA
+    type: int
+    restore_value: true
+    initial_value: '420'
+  - id: vo_until_min
+    type: int
+    restore_value: true
+    initial_value: '1320'
+
+switch:
+  - platform: template
+    id: set_voice_off
+    name: "Голос без HA (фрази з карти)"
+    icon: mdi:account-voice
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
+text_sensor:
+  - platform: homeassistant
+    id: ha_voice_from
+    entity_id: input_datetime.notify_voice_from
+    on_value:
+      - lambda: |-
+          int h = 0, m = 0;
+          if (sscanf(x.c_str(), "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) id(vo_from_min) = h * 60 + m;
+  - platform: homeassistant
+    id: ha_voice_until
+    entity_id: input_datetime.notify_voice_until
+    on_value:
+      - lambda: |-
+          int h = 0, m = 0;
+          if (sscanf(x.c_str(), "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) id(vo_until_min) = h * 60 + m;
+  - platform: template
+    id: voice_off_info
+    name: "Голос без HA: фрази"
+    icon: mdi:account-voice
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: return id(sdcard)->voice_status();
+
+script:
+  # стан голосом: без HA — «Немає зв'язку…»; час, заряд батареї, світло (і скільки його немає)
+  - id: vo_say_status
+    then:
+      - lambda: |-
+          auto dur = [](uint32_t min) -> std::string {
+            if (min < 1) return "lt_min";
+            const uint32_t d = min / 1440, h = (min % 1440) / 60, m = min % 60;
+            if (d > 7) return "over_week";
+            if (d >= 1) return "dd" + to_string(d) + (h ? " dh" + to_string(h) : std::string());
+            if (h >= 1) return "dh" + to_string(h) + (m ? " m" + to_string(m) : std::string());
+            return "m" + to_string(m);
+          };
+          std::string k;
+          const bool ha = api::global_api_server != nullptr && api::global_api_server->is_connected();
+          if (!ha) k += "ha_off . ";
+          auto t = id(ha_time).now();
+          if (t.is_valid()) k += "now h" + to_string(t.hour) + (t.minute ? " m" + to_string(t.minute) : std::string()) + " . ";
+          if (id(b1_online).state && !std::isnan(id(b1_soc).state))
+            k += "bat p" + to_string((int) std::max(0.0f, std::min(100.0f, roundf(id(b1_soc).state)))) + " . ";
+          else
+            k += "bms_off . ";
+          if (id(vo_grid) == 0) {
+            const uint32_t now = (uint32_t) ::time(nullptr);
+            k += id(vo_out_since) && now > id(vo_out_since) ? "no_grid " + dur((now - id(vo_out_since)) / 60) + " ." : "grid_off .";
+          } else if (id(vo_grid) == 1) {
+            k += "grid_yes .";
+          }
+          id(vo_pending) = k;
+          id(vo_pending_ms) = millis() | 1;
+          id(vo_pending_force) = true;   // на вимогу: і поверх радіо (оголошення — дочекатись)
+          ESP_LOGI("voice", "голос без HA: стан — %s", k.c_str());
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto *sd = id(sdcard);
+          const uint32_t now = millis();
+          const bool ha = api::global_api_server != nullptr && api::global_api_server->is_connected();
+          // 18.11: радіо й медіатека йдуть тим самим конвеєром оголошень — це не «чуже оголошення»: фраза перебиває їх (як
+          // оголошення HA), а сторож радіо потім повертає потік (файл — з того самого місця). Перевірка 17:46: «voice say» під
+          // час книги чекав, доки її зупинять
+          const bool annc = (id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING ||
+                             id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_PLAYING) && !id(radio_live);
+          // 1) фраза з карти відіграла — буфер вільний (плеєр замовк; страховка — 90 с)
+          if (id(vo_play_ms) && now - id(vo_play_ms) > 800 && (!annc || now - id(vo_play_ms) > 90000)) {
+            id(vo_play_ms) = 0;
+            sd->voice_done();
+          }
+          // 2) складено — грати (тим самим плеєром, що фрази з прошивки)
+          if (sd->voice_ready()) {
+            size_t n = 0;
+            const uint8_t *w = sd->voice_wav(n);
+            static audio::AudioFile af;
+            if (w != nullptr && n > 44) {
+              af.data = w;
+              af.length = n;
+              af.file_type = audio::AudioFileType::WAV;
+              id(ann_local_ms) = millis() | 1;
+              id(panel_media)->play_file(&af, true, false);
+              id(vo_play_ms) = millis() | 1;
+            } else {
+              sd->voice_done();
+            }
+          }
+          // 3) світло: з HA — його дані; без HA — за BMS напряму
+          const uint32_t ep = (uint32_t) ::time(nullptr);
+          const bool talk = id(va_phase) >= 1 && id(va_phase) <= 3;   // слухає, думає, відповідає (4 — вікно помилки: можна)
+          std::string say;
+          if (ha) {
+            if (id(ha_grid).has_state()) {
+              const int g = id(ha_grid).state ? 1 : 0;
+              if (g == 0 && id(vo_grid) != 0) id(vo_out_since) = ep;
+              id(vo_grid) = g;
+            }
+            id(vo_dis_ms) = 0;
+            id(vo_chg_ms) = 0;
+            id(vo_low_said) = 100;
+          } else if (id(b1_online).state && !std::isnan(id(b1_i).state)) {
+            const float i = id(b1_i).state;
+            if (i < -0.8f) {
+              if (!id(vo_dis_ms)) id(vo_dis_ms) = now | 1;
+              id(vo_chg_ms) = 0;
+            } else if (i > -0.3f) {
+              if (!id(vo_chg_ms)) id(vo_chg_ms) = now | 1;
+              id(vo_dis_ms) = 0;
+            }
+            if (id(vo_grid) != 0 && id(vo_dis_ms) && now - id(vo_dis_ms) > 45000) {
+              id(vo_grid) = 0;
+              id(vo_out_since) = ep > 45 ? ep - 45 : ep;
+              say = "grid_off";
+              ESP_LOGW("voice", "голос без HA: світло зникло (за BMS: розряд %.1f А 45 с)", i);
+            } else if (id(vo_grid) == 0 && id(vo_chg_ms) && now - id(vo_chg_ms) > 45000) {
+              id(vo_grid) = 1;
+              id(vo_low_said) = 100;
+              say = "grid_on";
+              ESP_LOGW("voice", "голос без HA: світло з'явилось (за BMS: %.1f А 45 с)", i);
+            }
+            // 4) заряд батареї без HA: нижче 30, 20, 10 % — раз на поріг (знову — коли піднявся на 5 % вище)
+            const float soc = id(b1_soc).state;
+            if (!std::isnan(soc) && say.empty()) {
+              static const int TH[] = {30, 20, 10};
+              for (int t : TH)
+                if (soc < t && id(vo_low_said) > t) {
+                  id(vo_low_said) = t;
+                  say = "bat_low p" + to_string((int) roundf(soc));
+                  break;
+                }
+              if (id(vo_low_said) < 100 && soc > id(vo_low_said) + 5) id(vo_low_said) = 100;
+            }
+          }
+          // 5) зв'язок з HA: немає 2 хв — сказати; повернувся після цього — сказати
+          if (!ha) {
+            if (!id(vo_lost_ms)) id(vo_lost_ms) = now | 1;
+            if (!id(vo_ha_said) && now - id(vo_lost_ms) > 120000 && say.empty()) {
+              id(vo_ha_said) = true;
+              say = "ha_off";
+              ESP_LOGW("voice", "голос без HA: 2 хв без зв'язку з HA");
+            }
+          } else {
+            id(vo_lost_ms) = 0;
+            if (id(vo_ha_said)) {
+              id(vo_ha_said) = false;
+              say = "ha_on";
+            }
+          }
+          // 6) самі — лише з вимикачем, у години озвучки HA, якщо «Озвучувати сповіщення» не вимкнено й пакет є
+          if (!say.empty()) {
+            auto t = id(ha_time).now();
+            bool hours = true;
+            if (t.is_valid()) {
+              const int m = t.hour * 60 + t.minute, a = id(vo_from_min), b = id(vo_until_min);
+              hours = a <= b ? (m >= a && m < b) : (m >= a || m < b);
+            }
+            const bool nv = !id(ha_notify_voice).has_state() || id(ha_notify_voice).state;
+            if (id(set_voice_off).state && hours && nv && sd->voice_count() > 0) {
+              id(vo_pending) = say;
+              id(vo_pending_ms) = now | 1;
+              id(vo_pending_force) = false;
+            } else {
+              ESP_LOGI("voice", "голос без HA: «%s» — мовчки (%s)", say.c_str(),
+                       !id(set_voice_off).state ? "вимикач" : (!hours ? "поза годинами озвучки" : (!nv ? "озвучку вимкнено" : "пакета фраз немає")));
+            }
+          }
+          // 7) черга з однієї фрази: коли плеєр і помічник вільні (до 60 с — далі вже неактуально)
+          if (!id(vo_pending).empty()) {
+            if (now - id(vo_pending_ms) > 60000) {
+              ESP_LOGW("voice", "голос без HA: «%s» — не дочекалась тиші, пропущено", id(vo_pending).c_str());
+              id(vo_pending).clear();
+            } else {
+              const bool busy = id(vo_pending_force)
+                                    ? (id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING && !id(radio_live))
+                                    : annc;
+              if (!busy && !talk && !sd->voice_busy() && !id(vo_play_ms) && sd->voice_say(id(vo_pending).c_str()))
+                id(vo_pending).clear();
+            }
+          }

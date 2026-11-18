@@ -1,0 +1,5 @@
+{#- Коли інвертор відключиться від батареї (мітка часу, крок 5 хв), якщо мережі немає і батарея розряджається. -#}
+{%- set h = states('sensor.battery_runtime') -%}
+{%- if is_number(h) -%}{%- set m = ((h | float * 60 / 5) | round(0) * 5) | int -%}
+{{ (now() + timedelta(minutes=m)).replace(second=0, microsecond=0).isoformat() }}
+{%- else -%}{{ none }}{%- endif -%}

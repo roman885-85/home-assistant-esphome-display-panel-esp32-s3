@@ -1,0 +1,12 @@
+# Закінчення рядків — LF скрізь (і на Windows): скрипти й YAML з CRLF ламаються на Linux/macOS, ESP-IDF теж їх не любить
+* text=auto eol=lf
+# двійкові файли — без жодних перетворень
+*.png binary
+*.jpg binary
+*.pdf binary
+*.bin binary
+*.mp3 binary
+*.wav binary
+*.flac binary
+*.ttf binary
+*.pvp binary

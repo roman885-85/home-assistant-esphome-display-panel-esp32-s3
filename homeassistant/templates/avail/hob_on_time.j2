@@ -1,0 +1,5 @@
+{#- Доступність для sensor.hob_on_time: той самий шаблон hob_on_time.j2 дав значення. -#}
+{%- set v -%}
+{#- Скільки хвилин плита працює (лише коли увімкнена). -#}
+{%- if is_state('binary_sensor.device_id_3_status', 'on') -%}{{ ((now() - states.binary_sensor.device_id_3_status.last_changed).total_seconds() / 60) | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

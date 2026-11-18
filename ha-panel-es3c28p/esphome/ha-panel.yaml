@@ -1,0 +1,2685 @@
+# Панель Home Assistant, голосове керування і міст двох JK BMS на платі ES3C28P
+# (ESP32-S3 N16R8, ILI9341V 2,8" IPS 320×240, FT6336G, ES8311 + підсилювач, мікрофон, WS2812, датчик батареї).
+# Колишня плата ПОТУЖНОГО РАДІО (MAC aa:bb:cc:dd:ee:05), рішення власника 03.11.2026.
+# Розпіновка: проєкт радіо (myoptions.h) + таблиця виробника + BSP ngttai/esp32_s3_es3c28p.
+# Збірка — локально на Mac (див. ЖУРНАЛ.md):
+#   cd esphome && ESPHOME_PCH_ENABLE=0 IDF_PY_BUILD_JOBS=6 ../.venv/bin/esphome compile ha-panel.yaml
+# Пакети: bms.yaml (згенеровано tools/gen_bms.py), voice.yaml (звук і голос). Екран — components/pui (без LVGL, 07.11:
+# «путь один — lvgl вырезать полностью»), меню «Налаштування» — components/m2menu (код ПОТУЖНОГО РАДІО).
+
+substitutions:
+  name: ha-panel
+  friendly_name: Панель HA
+  # Home Assistant за замовчуванням (10.11: змінюються в меню панелі «Мережа» і в HA — «Віддалене: …»; для іншого HA досить
+  # змінити тут або вже на панелі)
+  ha_local_default: "192.168.1.35:8123"
+  ha_remote_default: "ha.example.com"
+  bms1_mac: "AA:BB:CC:DD:EE:02"
+  home_ssid: !secret wifi_ssid   # домашня мережа — для «Сама вертатись додому» і кнопки «Домашня»
+  home_pass: !secret wifi_password
+  c_bg: "0x000000"    # 17.11: тло сторінок — чорне (власник: «абсолютно черный фон», «только фон»); було 0x0E1216
+  c_bar: "0x161C22"   # рядок стану й вкладки — як були (власник: «полоски ... черными делать не нужно было»)
+  c_card: "0x1C242C"
+  c_text: "0xE8EEF2"
+  c_dim: "0xB4C0CA"   # другорядний текст; було 0x8A99A6 — «серый текст плохо воспринимается» (06.11)
+  c_green: "0x2ECC71"
+  c_yellow: "0xF1C40F"
+  c_red: "0xE74C3C"
+  c_blue: "0x3498DB"
+  c_orange: "0xF39C12"
+
+packages:
+  bms: !include bms.yaml
+  bms_link: !include bms_link.yaml   # що панель робить зі зв'язком BMS (видно на екрані й у HA)
+  voice: !include voice_duplex.yaml   # повний дуплекс; запасний варіант по черзі — voice.yaml
+  settings: !include settings.yaml
+  sound: !include sound_dsp.yaml   # 14.11: обробка звуку радіо як у ПОТУЖНОМУ РАДІО (еквалайзер, захист, бас)
+  battery: !include battery.yaml   # 15.11: акумулятор самої панелі — як у ПОТУЖНОМУ РАДІО (значок, заряд, вимикач)
+  sd: !include sd.yaml   # 17.11 (Т170): карта microSD — підключення, стан і місце в HA
+  voice_off: !include voice_offline.yaml   # 18.11 (Т170, крок 4): голос без HA — фрази з карти
+  media: !include media.yaml   # 18.11 (Т170, крок 5): медіатека на карті — аудіокниги й музика плеєром радіо
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: "ES3C28P: панель Home Assistant, голос і міст двох JK BMS"
+  min_version: 2026.10.0
+  includes:
+    - panel_util.h
+    - panel_battery.h   # 15.11: акумулятор панелі (код ПОТУЖНОГО РАДІО)
+    - panel_cpu.h       # 16.11 (Т158): хто скільки бере процесора — консоль «cpu N»
+    - ble_tune.h
+    - panel_timer.h
+    - panel_voice.h
+    # почута українська команда — правописом (таблицю пише ~/Documents/homeassistant/tools/mk_voice.py)
+    - voice_heard.h
+    # записи для перевірки віднімання луни (tools/mk_test_clips.py; дія API mic_inject)
+    - test_clips.h
+  on_boot:
+    # причина перезапуску → у HA (esp_reset_reason; «оновлення» — програмний перезапуск після OTA/кнопки)
+    - priority: -100
+      then:
+        - lambda: |-
+            const char *r = "невідомо";
+            switch (esp_reset_reason()) {
+              case ESP_RST_POWERON: r = "увімкнення живлення"; break;
+              case ESP_RST_EXT: r = "кнопка скидання"; break;
+              case ESP_RST_SW: r = "програмний (оновлення, кнопка «Перезапустити» або USB)"; break;
+              case ESP_RST_PANIC: r = "ЗБІЙ (виняток у програмі)"; break;
+              case ESP_RST_INT_WDT: r = "ЗБІЙ: сторож переривань"; break;
+              case ESP_RST_TASK_WDT: r = "ЗБІЙ: сторож задач (зависання)"; break;
+              case ESP_RST_WDT: r = "ЗБІЙ: сторож"; break;
+              case ESP_RST_DEEPSLEEP: r = "вихід зі сну"; break;
+              case ESP_RST_BROWNOUT: r = "просідання живлення"; break;
+              case ESP_RST_SDIO: r = "SDIO"; break;
+              case ESP_RST_USB: r = "USB (прошивка по USB)"; break;
+              case ESP_RST_JTAG: r = "JTAG"; break;
+              default: break;
+            }
+            if (esp_reset_reason() == ESP_RST_SW && panel::selfheal_mark() == 0x5E1F4EA1u)
+              r = "самовідновлення: помічник двічі поспіль не запустився";
+            if (esp_reset_reason() == ESP_RST_SW && panel::netguard_mark() == 0x0E7600D1u)
+              r = "самовідновлення: 30 хв без мережі (ні Wi-Fi, ні підключення до запасної точки)";
+            panel::selfheal_mark() = 0;
+            panel::netguard_mark() = 0;
+            id(reset_reason).publish_state(r);
+            ESP_LOGI("boot", "причина перезапуску: %s", r);
+            {   // Т170, крок 2: чорна скринька — запуск з причиною й прошивкою (рядок чекає в черзі часу від HA й карти)
+              char bt[Application::BUILD_TIME_STR_SIZE];
+              App.get_build_time_string(bt);
+              id(sdcard)->bb_add("запуск", (std::string(r) + " · прошивка " + bt).c_str());
+            }
+            // обрана вручну мережа (не домашня) — до списку поруч із домашньою (settings.yaml: wf_other_ssid): збережене
+            // ESPHome прив'язане до хешу конфігурації й після оновлення прошивки «забувалось» (10.11, поза домом)
+            // Перелік мереж ESPHome 2026.10 — фіксованого розміру (скільки мереж у YAML: одна), add_sta понад нього мовчки
+            // нічого не додає — тож перелік збираємо заново на дві: поточна (збережена або домашня з YAML) + обрана.
+            if (!id(wf_other_ssid).empty()) {
+              const auto cur = wifi::global_wifi_component->get_sta();
+              const auto cs = cur.get_ssid();
+              const auto cp = cur.get_password();
+              std::string c_ssid(cs.c_str(), cs.size()), c_pass(cp.c_str(), cp.size());
+              if (c_ssid.empty()) { c_ssid = "${home_ssid}"; c_pass = "${home_pass}"; }   // ще нічого не вибрано — домашня
+              if (c_ssid != id(wf_other_ssid)) {
+                wifi::WiFiAP a, b;
+                a.set_ssid(c_ssid);
+                a.set_password(c_pass);
+                b.set_ssid(id(wf_other_ssid));
+                b.set_password(id(wf_other_pass));
+                wifi::global_wifi_component->clear_sta();
+                wifi::global_wifi_component->init_sta(2);
+                wifi::global_wifi_component->add_sta(a);
+                wifi::global_wifi_component->add_sta(b);
+                ESP_LOGI("wifi_join", "мережі: «%s» і обрана «%s» — ESPHome візьме ту, що видно", c_ssid.c_str(), id(wf_other_ssid).c_str());
+              }
+            }
+    # після виходів (800) і до сенсора (600): скидання FT6336 і ≥300 мс до першого звертання
+    - priority: 700
+      then:
+        - lambda: |-
+            id(ts_rst).turn_off();
+            delay(10);
+            id(ts_rst).turn_on();
+            delay(300);
+    - priority: -100
+      then:
+        - lambda: id(tl)->set_correction(id(cal_sx), id(cal_ox), id(cal_sy), id(cal_oy));
+        # пригашений екран: дотик лише будить — але не на заставці (власник 07.11: «при заставке … при нажатии на
+        # закладку меню не происходит выход на нажатое меню»): там дотик — звичайний натиск (кнопки, значки)
+        - lambda: id(rtouch)->set_dark([]() -> bool { return id(bl_dark) && pui::page() != 9; });
+        # канал до HA: «вдома» = локальний HA (192.168.1.35:8123) відповідає; інакше — через інтернет (власник 06.11:
+        # «подключение через удалённый адрес при отсутствии локального»); увімкнено — за вимикачем «Віддалене підключення»
+        - lambda: |-
+            id(rtunnel)->set_enabled(id(set_remote).state);
+            m2menu::B.remote = id(set_remote);
+            m2menu::B.remote_state = []() -> const char * { return id(rtunnel)->state_text(); };
+        # жести пальцем по сторінках (вліво/вправо — сусідня вкладка, на BMS угору — «Подробиці», на них униз — назад)
+        # розпізнає pui сам; консоль USB «tap», «drag» — тим самим шляхом, що палець; «shot» — кадр екрана
+        - lambda: |-
+            id(usbc)->set_inject([](uint8_t k, int16_t x, int16_t y) {
+              if (k == 1) id(tl)->press_screen(x, y);
+              else if (k == 2) id(tl)->drag_screen(x, y);
+              else id(tl)->release();
+            });
+            id(usbc)->set_shot([](uint16_t *px) { return pui::snapshot(px); });
+        # дії з екрана (натиски, жести): розпізнає задача дисплея pui, виконуються тут — у головному циклі
+        - lambda: |-
+            pui::on_action([](int act, int arg) {
+              switch (act) {
+                case pui::A_NAV: id(go_page).execute(arg); break;
+                // Т101 (12.11): подвійний дотик — другий натиск за пів секунди не рахується. Раніше він одразу зупиняв щойно
+                // розпочату розмову («при ручном вызове помощника ничего не происходило»), а HA цей «стоп» міг і не помітити
+                case pui::A_TALK:
+                case pui::A_TALK_ONLINE: {
+                  static uint32_t last_talk_ms = 0;
+                  const uint32_t now_ms = millis();
+                  if (last_talk_ms != 0 && now_ms - last_talk_ms < 500) {
+                    ESP_LOGI("voice", "кнопка «Говорити»: повторний дотик за %u мс — пропускаю", (unsigned) (now_ms - last_talk_ms));
+                    break;
+                  }
+                  last_talk_ms = now_ms | 1;
+                  if (!id(va).is_running()) id(va_online) = (act == pui::A_TALK_ONLINE);
+                  id(talk).execute();
+                  break;
+                }
+                case pui::A_TALK_CLOSE: id(talk_close).execute(); break;
+                case pui::A_LIGHT: id(light_toggle).execute(); break;
+                case pui::A_LIGHT_SET: id(light_set).execute(arg); break;
+                case pui::A_WCARD: {
+                  // Р5: прогноз сторінкою з великими значками або, за вибором «Прогноз з „Дім“», вікном над сторінкою
+                  auto i = id(set_fc_mode).active_index();
+                  if (i.has_value() && i.value() == 1) id(fc_open).execute(); else id(go_page).execute(10);
+                  break;
+                }
+                case pui::A_FC_DAY: id(fcd_open).execute(arg); break;
+                case pui::A_BMS_RECONNECT: id(bms_reconnect).execute(); break;
+                // Т167: OK — закрити вікно; під час оголошення — замовкнути. Т171: у вікні-питанні (карта пам'яті, sd.yaml)
+                // права кнопка — «Пізніше», ліва червона — «Підготувати»
+                case pui::A_MSG_OK:
+                  if (pui::msg_question()) id(sd_answer).execute(false); else id(msg_close).execute();
+                  break;
+                case pui::A_MSG_REPEAT:
+                  if (pui::msg_question()) id(sd_answer).execute(true); else id(msg_repeat_go).execute();
+                  break;
+                case pui::A_FCBOX_CLOSE: pui::flag(pui::F_FCBOX, false); id(fc_open).stop(); break;
+                // значки (власник 07.11: «все значки должны быть тоже интерактивными»): подробиці — вікном, Wi-Fi — меню
+                case pui::A_INFO: id(info_show).execute(arg); break;
+                case pui::A_WIFI: m2menu::open_wifi(); break;
+                case pui::A_RADIO: m2menu::open_radio(); break;   // Т105: значок радіо → меню «Радіо»
+                case pui::A_SAVER: id(saver_show).execute(); break;
+                case pui::A_SAVER_HIDE: id(saver_hide).execute(); break;
+                case pui::A_ST_SEL: id(stats_sel) = arg; id(draw_stats).execute(); break;   // 10.11: день у картку
+                default: break;
+              }
+            });
+        # «Налаштування» — меню з ПОТУЖНОГО РАДІО (components/m2menu): сутності, які воно показує й змінює
+        - lambda: |-
+            auto &b = m2menu::B;
+            b.bl_get = []() -> int32_t { return std::isnan(id(bl_level).state) ? 80 : (int32_t) lroundf(id(bl_level).state); };
+            b.bl_set = [](int32_t v) {
+              id(bl_fast) = true;
+              id(bl_level).make_call().set_value((float) v).perform();
+              id(bl_apply).execute();
+            };
+            b.vol_get = []() -> int32_t { return (int32_t) lroundf(id(panel_media)->volume * 100.0f); };
+            b.vol_set = [](int32_t v) { id(panel_media)->make_call().set_volume(v / 100.0f).perform(); };
+            b.sound_test = []() { id(sound_test).execute(); };
+            b.assistant = id(set_assistant); b.voice_demo = []() { id(voice_demo).execute(); };
+            // Т105: радіо
+            b.radio_vol = id(set_radio_vol);
+            b.radio_get = []() -> bool { return id(radio_on); };
+            b.radio_set = [](bool on) { if (on) id(radio_resume).execute(); else id(radio_off).execute(); };
+            b.radio_text = []() -> const char * { return id(radio_pub_st).empty() ? "вимкнено" : id(radio_pub_st).c_str(); };
+            b.radio_count = []() -> int { return (int) id(radio_list).size(); };
+            b.radio_item = [](int i) -> const char * {
+              return i >= 0 && i < (int) id(radio_list).size() ? id(radio_list)[i].c_str() : "";
+            };
+            b.radio_index = []() -> int {
+              const auto &v = id(radio_list);
+              for (size_t i = 0; i < v.size(); i++)
+                if (v[i] == id(radio_name)) return (int) i;
+              return -1;
+            };
+            b.radio_sub = [](int i) -> const char * {
+              return i >= 0 && i < (int) id(radio_hosts).size() ? id(radio_hosts)[i].c_str() : "";
+            };
+            b.radio_st = []() -> int { return id(radio_on) || id(radio_st) == 5 ? id(radio_st) : 0; };
+            b.radio_name = []() -> const char * { return id(radio_name).c_str(); };
+            b.radio_fmt = []() -> const char * {
+              // формат того, що зараз у динаміку (частоту й канали каже розбір звуку); через HA — так і написати
+              const uint32_t r = id(spk).stream_rate();
+              if (!id(radio_live) || r == 0) return "";
+              char kh[12];
+              if (r % 1000 == 0) snprintf(kh, sizeof kh, "%u", (unsigned) (r / 1000));
+              else snprintf(kh, sizeof kh, "%u,%u", (unsigned) (r / 1000), (unsigned) (r % 1000 / 100));
+              id(radio_fmt_s) = str_sprintf("%s кГц · %s%s", kh, id(spk).stream_channels() == 2 ? "стерео" : "моно",
+                                            id(radio_via_ha) ? " · через HA" : "");
+              return id(radio_fmt_s).c_str();
+            };
+            b.radio_bars = [](float *out) { id(spk).bands(out); };
+            // 14.11: «Звук» → «Еквалайзер» / «Обробка» — як у ПОТУЖНОМУ РАДІО (sound_dsp.yaml)
+            b.eq_get = [](int band) -> int { return band >= 0 && band < 10 ? (int) id(eq_b)[band] : 0; };
+            b.eq_set = [](int band, int db) { id(eq_band_set).execute(band, db); };
+            b.eq_on = id(eq_on);
+            b.eq_preset = id(eq_preset);
+            b.eq_preset_set = [](int i) { id(eq_preset_apply).execute(i); };
+            b.snd_guard = id(snd_guard);
+            b.snd_vbass = id(snd_vbass);
+            b.snd_loud = id(snd_loud);
+            b.eq_resp = [](float hz) -> float { return id(spk).dsp().response_db(hz); };
+            // 15.11: «Під кімнату» (sound_dsp.yaml, duplex_i2s/room_tune)
+            b.room_get = [](int band) -> int { return band >= 0 && band < 10 ? (int) id(room_b)[band] : 0; };
+            b.room_on = id(room_on);
+            b.room_run = []() { id(room_measure).execute(); };
+            b.room_state = []() -> int { return id(spk).room().state(); };
+            b.room_progress = []() -> int { return id(spk).room().progress(); };
+            b.room_msg = []() -> const char * { return id(spk).room().msg(); };
+            // 15.11: акумулятор панелі (battery.yaml, panel_battery.h)
+            b.bat_sb = id(set_bat_sb);
+            b.bat_state = []() -> const char * { return panel_bat::state_text(id(set_bat_sb).state); };
+            b.bat_info = []() -> const char * { return panel_bat::info_text(id(set_bat_sb).state); };
+            b.lowbat_get = []() { return lowbat_guard::enabled(); };
+            b.lowbat_set = [](bool on) { if (on) id(set_lowbat).turn_on(); else id(set_lowbat).turn_off(); };
+            b.power_off = []() { id(power_off).execute(0); };
+            // 17.11 (Т171): «Карта пам'яті» (sd.yaml, components/panel_sd). Рядки — для меню (задача дисплея)
+            b.sd_info = [](int k) -> const char * {
+              static std::string s[7];
+              if (k < 0 || k > 6) return "";
+              s[k] = id(sdcard)->info(k);
+              return s[k].c_str();
+            };
+            b.sd_present = []() -> bool {
+              const int s = id(sdcard)->state();
+              return s == panel_sd::PanelSd::ST_OK || s == panel_sd::PanelSd::ST_UNPREP || s == panel_sd::PanelSd::ST_BADFS;
+            };
+            b.sd_format = []() { id(sd_format).execute(); };
+            b.sd_ask = id(set_sd_ask);
+            b.sd_bb = id(set_sd_bb);   // 18.11 (Т170, крок 2): чорна скринька
+            b.sd_graphs = []() { id(go_page).execute(pui::PG_LOG); };   // 18.11 (Т170, крок 3): «Графіки»
+            b.voice_off = id(set_voice_off);                               // 18.11 (Т170, крок 4): голос без HA
+            b.voice_off_info = []() -> const char * {
+              static std::string s;
+              s = id(sdcard)->voice_status();
+              return s.c_str();
+            };
+            b.voice_off_say = []() { id(vo_say_status).execute(); };
+            // 18.11 (Т170, крок 5): медіатека — перелік теки з карти, грати, закладки, «‹ ›»
+            b.media_ls = [](const char *d) { id(sdcard)->media_ls(d); };
+            b.media_seq = []() -> uint32_t { return id(sdcard)->media_ls_seq(); };
+            b.media_state = []() -> int { return id(sdcard)->media_ls_state(); };
+            b.media_count = []() -> int { return id(sdcard)->media_count(); };
+            b.media_item = [](int i, char *name, size_t n, bool *dir, uint32_t *size) -> bool {
+              panel_sd::PanelSd::MEnt e;
+              if (!id(sdcard)->media_item(i, e)) return false;
+              snprintf(name, n, "%s", e.name);
+              *dir = e.dir != 0;
+              *size = e.size;
+              return true;
+            };
+            b.media_play = [](const char *dir, const char *file) {
+              id(media_take_list).execute();
+              auto &f = id(media_files);
+              for (int i = 0; i < (int) f.size(); i++)
+                if (f[i] == file) { id(media_start).execute(i, 0); return; }
+            };
+            b.media_mark = [](const char *dir, char *out, size_t n) -> bool {
+              std::string file;
+              int64_t off = 0;
+              if (!id(sdcard)->media_mark_get(dir, file, off) || file.empty()) return false;
+              std::string name = file;
+              const size_t dot = name.rfind('.');
+              if (dot != std::string::npos && dot > 0) name.resize(dot);
+              snprintf(out, n, "«%s»", name.c_str());
+              return true;
+            };
+            b.media_resume = [](const char *dir) {
+              std::string file;
+              int64_t off = 0;
+              if (!id(sdcard)->media_mark_get(dir, file, off)) return;
+              id(media_take_list).execute();
+              auto &f = id(media_files);
+              for (int i = 0; i < (int) f.size(); i++)
+                if (f[i] == file) { id(media_start).execute(i, (int) off); return; }
+            };
+            b.media_now = []() -> bool { return id(media_on); };
+            b.media_info = []() -> const char * {
+              static char s[48];
+              const int n = (int) id(media_files).size(), p = id(media_pct);
+              if (p >= 0) snprintf(s, sizeof s, "%d з %d · %d %%", id(media_idx) + 1, n, p);
+              else snprintf(s, sizeof s, "%d з %d", id(media_idx) + 1, n);
+              return s;
+            };
+            b.media_step = [](int d) {
+              const int n = (int) id(media_files).size();
+              if (n <= 0) return;
+              int i = id(media_idx) + d;
+              if (i < 0) i = 0;
+              if (i >= n) { m2menu::toast("Це останній файл у теці"); return; }
+              id(media_start).execute(i, 0);
+            };
+            b.radio_pick = [](int i) {
+              if (i < 0 || i >= (int) id(radio_list).size()) return;
+              if (!api::global_api_server->is_connected()) { m2menu::toast("Немає зв'язку з Home Assistant"); return; }
+              // назву показати одразу; адресу потоку дасть HA (script.radio_play → дія radio_play)
+              id(radio_name) = id(radio_list)[i];
+              id(radio_url) = "";
+              id(radio_fail) = 0;
+              id(radio_asked_ms) = millis() | 1;
+              id(radio_next_ms) = millis() | 1;
+              if (!id(radio_on)) { id(radio_on) = true; id(radio_sw).publish_state(true); }
+              id(radio_st) = 1;
+              id(radio_station).publish_state(id(radio_name));
+              id(radio_src) = "";
+              id(radio_ask_ha).execute(id(radio_name), "", "");
+              id(radio_pub).execute();
+            };
+            // плеєр каже, що саме він запускає (у мить запуску, до першого звуку): радіо — зі своєю гучністю, решта — на повній
+            id(panel_media)->set_start_callback([](const std::string &u) {
+              const bool r = !u.empty() && id(radio_on) && !id(radio_cur).empty() && u == id(radio_cur);
+              // новий потік перебиває той, що грає (оголошення — радіо): старий замовкає одразу, а не коли плеєр його дозупиняє
+              id(spk).hush();
+              id(radio_live) = r;
+              // поки грає радіо — анімації 20 кадр/с; інакше 60. 16.11 (Т158): обмеження «поки панель говорить — 10 кадр/с»
+              // (14:5x) знято — власник: «анимация при работе ассистента не плавная, дерганная с пропусками кадров». Ядро 1 тепер
+              // розвантажене інакше: декодер звуку закріплений за ядром 0, VAD під час мовлення не рахується
+              pui::pace(r ? 50 : 16);
+              const float p = id(set_radio_vol).state;
+              id(spk).set_gain(r ? (std::isnan(p) ? 0.16f : (p / 100.0f) * (p / 100.0f)) : 1.0f);
+              id(spk).dsp_enable(r);   // 14.11: еквалайзер і обробка — лише на радіо (голос і оголошення без змін)
+            });
+            // «відтворити» з HA без позначки оголошення (медіабраузер HA, картка плеєра) — у режим радіо: своя гучність, повернення
+            // після оголошень, сторож обриву, «стоп» з HA вимикає. Озвучка HA (tts_proxy) — завжди оголошення.
+            id(panel_media)->set_media_callback([](const std::string &u) -> bool {
+              if (u.find("/api/tts_proxy/") != std::string::npos) return false;
+              ESP_LOGI("radio", "радіо: «відтворити» з HA (не оголошення) — режим радіо: %s", u.c_str());
+              id(radio_src) = u;
+              id(radio_fail) = 0;   // нова адреса від користувача — лічильник невдач з нуля
+              id(radio_start).execute(u, "з Home Assistant", false);
+              return true;
+            });
+            // «стоп» плеєру, поки звучить радіо, не від самої панелі (слово-пробудження, кнопка «Говорити» й сторож радіо
+            // перед своїм «стоп» ставлять ann_stop_ms) — це зупинив користувач із HA (картка плеєра): радіо вимкнути
+            id(panel_media)->set_stop_callback([]() {
+              id(spk).hush();   // «стоп» — тиша одразу (слово-пробудження, «Говорити», «тишина»), не через 1–2 с
+              if (!id(radio_live) || !id(radio_on)) return;
+              if (id(ann_stop_ms) != 0 && millis() - id(ann_stop_ms) < 1500) return;
+              ESP_LOGI("radio", "радіо: «стоп» з HA — вимикаю");
+              id(radio_off).execute();
+            });
+            b.touch_snd = id(set_touch_snd); b.saver = id(set_saver);
+            b.anim = id(set_anim); b.menu_snd_sw = id(set_menu_snd); b.ann_retry = id(set_ann_retry); b.room_sb = id(set_room_sb);
+            b.fc_mode = id(set_fc_mode);
+            // звук меню: дві ноти вгору — відкрилось, униз — закрилось (той самий вимикач «Звук дотиків»)
+            b.menu_snd = [](bool o) {
+              if (!id(set_menu_snd).state || id(bl_dark) || id(amp_quiet)) return;
+              id(menu_click).execute(o);   // Т103: якщо підсилювач спав — зачекає, доки прокинеться
+            };
+            b.wifi_home = id(set_wifi_home); b.night = id(set_night); b.led = id(set_led); b.mic_mute = id(mic_mute);
+            b.dim_after = id(set_dim_after); b.night_from = id(set_night_from); b.night_to = id(set_night_to);
+            b.night_level = id(set_night_level); b.ww1 = id(set_ww1); b.ww2 = id(set_ww2); b.mic_gain = id(set_mic_gain);
+            b.dim_pct = id(set_dim_pct); b.led_level = id(set_led_level); b.wifi_ssid = id(wifi_ssid);
+            b.led_ev = id(set_led_ev); b.led_act = id(set_led_act); b.led_unread = id(set_led_unread); b.led_night = id(set_led_night);
+            b.ww_sens = id(set_ww_sens);
+            b.backlight = id(backlight); b.bl_out = id(bl_out); b.clock = id(ha_time); b.home_ssid = "${home_ssid}";
+            // «Wi-Fi» — сторінки меню (components/m2menu/panel_wifi.cpp); пошук і підключення — скрипти settings.yaml
+            b.wifi_page_open = [](bool o) { id(wf_page_open) = o; };
+            b.wifi_scan = []() { id(wifi_scan_start).execute(); };
+            b.wifi_scanning = []() -> bool { return id(wf_scan_until) != 0; };
+            b.wifi_count = []() -> int { return (int) panel::wscan().nets.size(); };
+            b.wifi_net = [](int i, std::string &ss, int &rssi, bool &lock) -> bool {
+              auto &n = panel::wscan().nets;
+              if (i < 0 || (size_t) i >= n.size()) return false;
+              ss = n[i].ssid;
+              rssi = n[i].rssi;
+              lock = n[i].lock;
+              return true;
+            };
+            b.wifi_connect = [](const std::string &ss, const std::string &pw) {
+              id(sel_ssid) = ss;
+              id(wf_new_pass) = pw;
+              id(wifi_connect).execute();
+            };
+            b.wifi_go_home = []() { id(wifi_home_go).execute(false); };
+            b.wifi_try = []() -> int { return id(wf_try); };
+            b.calibrate = []() { id(cal_run).execute(); };
+            b.calib_reset = []() {
+              id(cal_sx) = 1.0f; id(cal_ox) = 0.0f; id(cal_sy) = 1.0f; id(cal_oy) = 0.0f;
+              id(tl)->set_correction(1.0f, 0.0f, 1.0f, 0.0f);
+            };
+            b.reboot = []() { App.safe_reboot(); };
+            b.dim_preview = [](int v) { id(dim_preview) = v; id(bl_fast) = true; id(bl_apply).execute(); };
+            b.say_errors = id(say_errors); b.notify_voice = id(ha_notify_voice);
+            b.aec = id(aec_on); b.stop_word = id(stop_word_on); b.va_chime = id(va_chime_on); b.voice_selfheal = id(set_voice_selfheal);
+            id(va).set_stuck_guard(id(set_voice_selfheal).state);   // Т99: сторож завислої розмови — за тим самим вимикачем
+            b.rc_local = id(rc_local); b.rc_remote = id(rc_remote); b.rc_secret = id(rc_secret);
+            b.notify_voice_set = [](bool on) { id(notify_voice_set).execute(on); };
+            b.notify_window = id(ha_notify_window);
+            b.msg_after = id(set_msg_after);
+            b.notify_window_set = [](bool on) { id(notify_window_set).execute(on); };
+        - script.execute: ui_init
+        - script.execute: mic_apply
+        - script.execute: ww_apply
+        - script.execute: rc_apply   # адреси HA й секрет каналу — з налаштувань (10.11)
+        - script.execute: settings_sync
+        - script.execute: update_led
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  flash_mode: qio   # як у радіо на цій самій платі (FlashMode=qio): код із флешу підтягується вдвічі швидше, ніж у DIO
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    advanced:
+      # канал до HA поза домом (components/api_tunnel) — WebSocket з tcp_transport ESP-IDF
+      include_builtin_idf_components: [tcp_transport]
+    sdkconfig_options:
+      # канал до HA через інтернет (TLS): буфери mbedTLS — у PSRAM, інакше з 44 КБ внутрішньої не відкрити з'єднання (06.11)
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      # 10.11: поза домом звук із HA йде по TLS (Cloudflare), а апаратний AES на кожен запис бере два буфери по 1,6 КБ з
+      # внутрішньої DMA-пам'яті (буфери mbedTLS — у PSRAM). Її займають екран (2×10 КБ), шина звуку, Wi-Fi і Bluetooth —
+      # «esp-aes: Failed to allocate memory», оголошення обривалось за 2–3 с. Програмний AES DMA-пам'яті не просить, а
+      # процесору S3 звук і канал до HA (сотні КБ/с) — дрібниця.
+      CONFIG_MBEDTLS_HARDWARE_AES: "n"
+      # 10.11: поза домом сокетів треба більше: API, канал (TLS) і його з'єднання з API, mDNS, SNTP, OTA, перевірка «чи вдома»,
+      # звук (TLS), перевірка оновлень (TLS) — 12 не вистачало: «Failed to open new connection» на звуці й оновленнях
+      CONFIG_LWIP_MAX_SOCKETS: "16"
+      CONFIG_MBEDTLS_DYNAMIC_BUFFER: "y"
+      CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA: "y"
+      # як в офіційних голосових ESP32-S3 (BOX-3): більший кеш даних для PSRAM — моделі слова й звук
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
+      # Внутрішньої пам'яті мало: Wi-Fi, Bluetooth і голос лишали 14–28 КБ, Bluetooth писав «BLE_INIT: Malloc failed»,
+      # BMS відвалювалась, HA не діставав списку сутностей (03.11). Тож кеш команд — 16 КБ (32 КБ забирав ще 16 КБ;
+      # у радіо теж 16), код Wi-Fi — не в IRAM, постійних буферів прийому Wi-Fi 10 замість 16 (голос малий потік).
+      CONFIG_ESP_WIFI_IRAM_OPT: "n"
+      CONFIG_ESP_WIFI_RX_IRAM_OPT: "n"
+      CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: "10"
+      CONFIG_ESP_WIFI_RX_BA_WIN: "10"
+      # 08.11: «мінімум» внутрішньої пам'яті падав до 0,9 КБ (датчики «Внутрішня пам'ять» у HA) — тоді читання звуку
+      # оголошення не отримувало буфера («Media reader encountered an error: ESP_FAIL», датчик «Збій оголошення»).
+      # ESPHome вмикає PSRAM лише для явних запитів (USE_CAPS_ALLOC): усі звичайні malloc/new — у внутрішній. Тепер
+      # malloc бере PSRAM для блоків > 1 КБ; 32 КБ внутрішньої — резерв під DMA і те, що мусить бути внутрішнім.
+      CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"
+      CONFIG_SPIRAM_USE_MALLOC: "y"
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "1024"
+      CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL: "32768"
+      # 16.11 (Т158): лічильники часу задач FreeRTOS — консоль «cpu N» (panel_cpu.h): хто займає ядра, коли розпізнавач слова
+      # під час оголошення отримує в 5–10 разів менше процесора, ніж треба
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: "y"
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: "y"
+      # Т102 (12.11): .bss у PSRAM — lwIP, Wi-Fi (net80211, pp), Bluetooth самі (ESP-IDF), main.cpp і меню — фрагментом
+      # idf_components/panel_mem. (12.11 вдень тут стояло CONFIG_LWIP_L2_TO_L3_COPY — не допомогло: причина була не в буферах
+      # прийому, а в режимі «PSRAM може не бути», див. psram: вище; прибрано.)
+      CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+  # Т102 (12.11): PSRAM у цій платі є завжди (ESP32-S3R8) — так і сказати. За замовчуванням ESPHome вважає її «може не бути»
+  # (ignore_not_found: true), і тоді ESP-IDF налаштовує Wi-Fi й lwIP як на платі БЕЗ PSRAM (Kconfig SPIRAM_IGNORE_NOTFOUND):
+  # буфери відправки Wi-Fi — динамічні, з внутрішньої пам'яті, до 64 × 1,6 КБ. Внутрішньої вільно 8–10 КБ: коли панель слала
+  # в HA потік мікрофона (розмова з помічником) чи журнал, вона кінчалась («внутр. 8 КБ, DMA 623 Б» 19:06) — мережа ставала
+  # на 1–2 хв, доки HA сам не рвав з'єднання. Тепер: статичні буфери відправки (8), решта Wi-Fi/lwIP — у PSRAM, а статичні
+  # дані прошивки (main.cpp, меню; ~58 КБ) і .bss lwIP/Wi-Fi/Bluetooth (~12 КБ) — теж у PSRAM (нижче й idf_components/panel_mem).
+  ignore_not_found: false
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+  # 08.11 (власник: «Да, сделай» — записувати причину оголошень, що обриваються без звуку): останні попередження й помилки
+  # (усі теги) і повідомлення плеєра/динаміка (voice, duplex_i2s) — у пам'ять; при збої оголошення їх видно в HA (датчик
+  # «Збій оголошення: журнал», voice_duplex.yaml). Виклики — з головної задачі (журнал інших задач ESPHome доставляє в loop()).
+  on_message:
+    - level: INFO
+      then:
+        - lambda: |-
+            const bool mine = strcmp(tag, "voice") == 0 || strcmp(tag, "duplex_i2s") == 0 || strcmp(tag, "speaker_media_player") == 0;
+            if (level > ESPHOME_LOG_LEVEL_WARN && !mine) return;
+            if (strcmp(tag, "jk_bms_ble") == 0 || strcmp(tag, "ble_rssi") == 0) return;
+            std::string m(message);
+            // без кольорів ANSI і заголовка «[W][tag:123]: »
+            std::string c;
+            c.reserve(m.size());
+            for (size_t i = 0; i < m.size(); i++) {
+              if (m[i] == '\033') { while (i < m.size() && m[i] != 'm') i++; continue; }
+              c += m[i];
+            }
+            const size_t h = c.find("]: ");
+            if (h != std::string::npos && h < 60 && c.size() > 1) c = std::string(1, c[1]) + " " + tag + ": " + c.substr(h + 3);   // «E speaker_media_player: …»
+            while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
+            panel::utf8_cut(c, 110);   // 10.11: substr(0, 110) різав літеру → HA рвав з'єднання (див. panel::utf8_fix)
+            auto &L = id(log_tail);
+            L.push_back(str_sprintf("%u|", (unsigned) millis()) + c);
+            if (L.size() > 12) L.erase(L.begin());
+
+# Bluetooth: одне підключення (BMS одна), службова пам'ять Bluedroid — у PSRAM (див. коментар у esp32 вище)
+esp32_ble:
+  max_connections: 1
+  use_psram: true
+
+globals:
+  - id: ota_sim_pct      # 16.11 (Т160): консоль «ota sim» — відсоток уявного оновлення
+    type: float
+    initial_value: "0"
+  - id: stats_sel        # «Споживання»: вибраний день (−1 — сьогодні; 10.11)
+    type: int
+    initial_value: "-1"
+  - id: stats_sel_today
+    type: bool
+    initial_value: "true"
+  - id: va_online    # поточна розмова — з онлайн-помічником (кнопка ✦ або «Hey Jarvis»)
+    type: bool
+    initial_value: "false"
+  - id: ha_off_ms    # millis(), коли зник зв'язок з HA (0 — зв'язок є)
+    type: uint32_t
+    initial_value: "0"
+  - id: fcd_day      # день у вікні «по годинах» (0 — сьогодні), −1 — вікно ще не відкривали
+    type: int
+    initial_value: "-1"
+  - id: saver_prev   # сторінка, з якої показано заставку (−1 — заставки немає)
+    type: int
+    initial_value: "-1"
+  - id: tmr_active   # таймер HA йде (щоб дзвінок пролунав один раз, коли лишок дійде до нуля)
+    type: bool
+    initial_value: "false"
+  - id: tmr_end      # коли таймер мав закінчитись (епоха, с; 0 — невідомо/пауза): відрізнити скасування від кінця
+    type: int64_t
+    initial_value: "0"
+  # Світлодіод (update_led): поточний візерунок для ефекту «Pattern» і колір/яскравість
+  - id: led_pat      # 0 рівно, 1 повільне дихання, 2 швидке дихання, 3 часте блимання, 4 подвійне, 5 раз на 3 с
+    type: int
+    initial_value: "0"
+  - id: led_r
+    type: float
+    initial_value: "0"
+  - id: led_g
+    type: float
+    initial_value: "0"
+  - id: led_b
+    type: float
+    initial_value: "0"
+  - id: led_br
+    type: float
+    initial_value: "0"
+  - id: led_sig      # що вже показано (щоб щосекундний виклик нічого не слав без змін)
+    type: uint32_t
+    initial_value: "0"
+  - id: led_flash_kind   # спалах: 1 тривога, 2 відбій, 3 світло зникло, 4 з'явилося, 5 попередження, 6 аварія, 7 гаразд,
+    type: int            # 8 завершено, 9 інше, 10 таймер, 11 голос виконано, 12 голос помилка, 13 кнопка панелі
+    initial_value: "0"
+  - id: led_flash_until  # millis() кінця спалаху (0 — немає)
+    type: uint32_t
+    initial_value: "0"
+  - id: led_unread   # нове сповіщення HA, якого ще не бачили (вид, як led_flash_kind; 0 — немає): гасне від дотику чи розмови
+    type: int
+    initial_value: "0"
+  - id: led_unread_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: va_phase   # 0 чекаю, 1 слухаю, 2 думаю, 3 відповідаю, 4 помилка, 5 мікрофон вимкнено, 6 HA не на зв'язку
+    type: int
+    initial_value: "6"
+  - id: va_text
+    type: std::string
+    initial_value: '""'
+
+api:
+  # без HA 15 хв панель перезавантажувалась (штатно, reboot_timeout) — для мосту BMS і роботи поза домом вимкнено (06.11)
+  reboot_timeout: 0s
+  encryption:
+    key: !secret panel_api_key
+  actions:
+    # Повідомлення на екрані панелі з HA: action esphome.ha_panel_show_message
+    - action: show_message
+      variables:
+        title: string
+        message: string
+      then:
+        - script.execute:
+            id: msg_show
+            title: !lambda return title;
+            message: !lambda return message;
+    # Т99 (12.11): кнопка «Говорити» з HA (esphome.ha_panel_talk) — те саме, що натиск на екрані; для перевірки без людини
+    - action: talk
+      then:
+        - logger.log: {level: INFO, tag: voice, format: "HA: кнопка «Говорити»"}
+        - script.execute: talk
+    # Т101 (12.11): перевірка захисту від «голос недоступний» (esphome.ha_panel_va_event_test): kind 1 — почати розмову й одразу після
+    # запиту підкинути «кінець сеансу», ніби від старого (має бути пропущено, розмова — триває); kind 2 — підкинути «слухаю» (STT_START)
+    # від HA, коли панель вільна (панель має попросити HA закрити висячий сеанс)
+    - action: va_event_test
+      variables:
+        kind: int
+      then:
+        - lambda: |-
+            if (kind == 1) { id(va).test_stale_end_on_next_start(); id(talk).execute(); }
+            else if (kind == 2) id(va).test_event((int32_t) api::enums::VOICE_ASSISTANT_STT_START);
+            // kind 3 (Т111) — ніби «кінець» зупиненого сеансу від HA ще не прийшов: наступна розмова має зачекати його
+            // (до 2,5 с) і почати без нього; підкинутий потім «кінець» (kind 102), поки нова лише слухає, — не її
+            else if (kind == 3) id(va).test_owe_end();
+            // kind ≥ 100 — підкинути подію з номером (kind − 100), ніби від HA: 102 — «кінець сеансу» посеред розмови (панель
+            // стає вільною, а сеанс у HA лишається — саме так виникав висячий сеанс; для перевірки захисту з боку HA)
+            else if (kind >= 100) id(va).test_event((int32_t) (kind - 100));
+    # Т100 (12.11): перевірка повтору відповіді без людини (esphome.ha_panel_answer_retry_test): «відповідь помічника» зі звуком
+    # за bad_url (не відкривається) — панель має сама взяти good_url (як адресу тієї ж відповіді) і прозвучати без фрази про збій
+    - action: answer_retry_test
+      variables:
+        bad_url: string
+        good_url: string
+      then:
+        - lambda: |-
+            ESP_LOGI("voice", "перевірка повтору відповіді: спершу «поганий» звук, потім та сама відповідь має прозвучати");
+            id(va_text) = "Перевірка повтору відповіді";
+            id(va_phase) = 3;
+            id(va_tts_url) = good_url;
+            id(va_tts_retried) = false;
+            id(va_tts_ms) = millis() | 1;
+            id(va_wait_idle) = true;
+            id(ann_local_ms) = 0;
+            id(panel_media)->make_call().set_media_url(bad_url).set_announcement(true).perform();
+        - script.execute: draw_voice
+    # 09.11: сторінка з HA (esphome.ha_panel_show_page): 0 «Енергія», 1 BMS, 2 «Дім», 10 прогноз, 12 «Споживання»
+    # (голосом «покажи споживання» — автомат HA; і для перевірки сторінки без USB)
+    - action: show_page
+      variables:
+        page: int
+      then:
+        - script.execute:
+            id: go_page
+            idx: !lambda return page;
+    # Т105 (13.11): радіо. radio_play — станція (адресу потоку дає HA: пряму або свого перекодування, via_ha); сам потік
+    # панель відкриває, коли вільна (не говорить і не слухає), і повертає після оголошень. radio_stop — вимкнути.
+    # radio_list — назви станцій для меню панелі (через «\n»).
+    - action: radio_play
+      variables:
+        url: string
+        name: string
+        via_ha: bool
+      then:
+        - script.execute:
+            id: radio_start
+            url: !lambda return url;
+            name: !lambda return name;
+            via_ha: !lambda return via_ha;
+    - action: radio_stop
+      then:
+        - script.execute: radio_off
+    - action: radio_list
+      variables:
+        names: string
+      then:
+        - lambda: |-
+            // рядок на станцію: «назва» або «назва<Tab>адреса (вузол)»
+            auto &v = id(radio_list);
+            auto &h = id(radio_hosts);
+            v.clear();
+            h.clear();
+            size_t a = 0;
+            while (a <= names.size()) {
+              size_t b = names.find('\n', a);
+              if (b == std::string::npos) b = names.size();
+              if (b > a) {
+                const std::string line = names.substr(a, b - a);
+                const size_t t = line.find('\t');
+                v.push_back(t == std::string::npos ? line : line.substr(0, t));
+                h.push_back(t == std::string::npos ? std::string() : line.substr(t + 1));
+              }
+              a = b + 1;
+            }
+            ESP_LOGI("radio", "радіо: список станцій з HA — %u", (unsigned) v.size());
+    # 14.11: перевірка екрана без кабелю. ui_cmd — команда консолі панелі («tap X Y», «drag X1 Y1 X2 Y2», «page N»…), як
+    # із USB; ui_shot — знімок екрана: хвилину чекає на порту 8098 (tools/net_shot.py зберігає PNG).
+    - action: ui_cmd
+      variables:
+        cmd: string
+      then:
+        - lambda: id(usbc)->run(cmd);
+    - action: ui_shot
+      then:
+        - lambda: |-
+            const bool ok = id(usbc)->net_shot();
+            ESP_LOGI("ui", "знімок екрана по мережі: %s", ok ? "порт 8098" : "не вдалося (уже чекає або бракує пам'яті)");
+    # Т105 (13.11): знімок для розбору луни (esphome.ha_panel_aec_capture): seconds секунд мікрофона, опори й виходу
+    # віднімання луни (лише поки панель щось грає) — потім 3 хв чекає на порту 8099: nc <адреса панелі> 8099 > файл
+    - action: aec_capture
+      variables:
+        seconds: int
+      then:
+        - lambda: |-
+            const bool ok = id(duplex)->capture((uint32_t) seconds);
+            ESP_LOGI("voice", "знімок луни на %d с: %s", seconds, ok ? "пишу (потім порт 8099)" : "не почато (уже йде або бракує пам'яті)");
+    # 10.11: замовкнути з HA (esphome.ha_panel_stop_speaking) — «тишина», «вимкни звук» з телефона чи Telegram. Штатний
+    # media_stop з HA зупиняє лише звичайне відтворення, а не оголошення. Помічника не чіпає (його розмову закриває HA).
+    - action: stop_speaking
+      then:
+        - logger.log: {level: INFO, tag: voice, format: "HA: замовкнути"}
+        # Т105: «тишина» — це тиша: радіо теж вимикається (і коли воно саме зараз звучить, і коли чекає, поки панель
+        # договорить чи скінчиться розмова, — інакше воно б за секунду повернулось)
+        - if:
+            condition:
+              lambda: return id(radio_on);
+            then:
+              - script.execute: radio_off
+        - if:
+            condition:
+              media_player.is_announcing: panel_media
+            then:
+              - lambda: id(ann_stop_ms) = millis() | 1;
+              - media_player.stop:
+                  id: panel_media
+                  announcement: true
+        - if:
+            condition:
+              media_player.is_playing: panel_media
+            then:
+              - media_player.stop: panel_media
+    # 10.11: перевірка віднімання луни без людини (esphome.ha_panel_mic_inject): у мікрофон підмішується запис —
+    # clip 0 «Стоп.» (Остап), 1 «Стоп!» (Дмитро), 2 «Okay Nabu.» — рівнем мовлення level_db (дБ повної шкали), як
+    # людина в кімнаті. Динамік його не грає; чи почуто — журнал і датчик «Стоп почуто з запуску».
+    - action: mic_inject
+      variables:
+        clip: int
+        level_db: float
+      then:
+        - lambda: |-
+            if (clip < 0 || clip >= test_clips::COUNT) { ESP_LOGW("voice", "mic_inject: немає запису %d", clip); return; }
+            const auto &c = test_clips::CLIPS[clip];
+            const float gain = powf(10.0f, (level_db - c.rms_db) / 20.0f);
+            ESP_LOGI("voice", "перевірка: у мікрофон «%s» рівнем %.0f дБ (відлуння %s, панель %s)", c.text, level_db,
+                     id(duplex)->aec_active() ? "віднімається" : "не віднімається",
+                     id(panel_media)->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING ? "говорить" : "мовчить");
+            id(duplex)->inject(c.pcm, c.n, gain);
+
+ota:
+  # 16.11 (Т155, власник: «при прошивке на дисплее должно быть видно, что имдет прошивка и ход событий»): екран
+  # оновлення (pui::ota_screen) — і коли шлють з комп'ютера в мережі (tools/ota_lan.py, ESPHome), і з HA. Головний цикл на
+  # час прийому зайнятий — екран малює своя задача; хід приходить раз на секунду.
+  - platform: esphome
+    encryption: {}
+    # 16.11 (Т160): на час оновлення екран яскравий, як від дотику (пригашений — погано видно): головний цикл зайнятий
+    # прийомом, світло «Backlight» не перемкнеться — тому прямо в ШІМ (та сама гама 2,8); після помилки — знову bl_apply
+    on_begin:
+      - lambda: |-
+          m2menu::close_now();
+          pui::activity();
+          id(cur_bl) = -1.0f;
+          id(bl_out)->set_level(powf(std::max(id(bl_base), 0.05f), 2.8f));
+          pui::ota_screen(pui::OTA_RECV, 0, 0);
+          id(sdcard)->bb_add("оновлення прошивки", "з комп'ютера в мережі");   // Т170, крок 2: чорна скринька
+    on_progress:
+      - lambda: 'pui::ota_screen(x >= 99.5f ? pui::OTA_CHECK : pui::OTA_RECV, x, 0);'
+    on_end:
+      - lambda: 'pui::ota_screen(pui::OTA_DONE, 100, 0);'
+    on_error:
+      - lambda: |-
+          pui::ota_screen(pui::OTA_FAIL, -1, 0, (int) x);
+          id(sdcard)->bb_add("оновлення не вдалося", str_sprintf("код %d", (int) x).c_str());
+      - delay: 12s
+      - lambda: 'pui::ota_screen(pui::OTA_OFF, 0, 0); id(bl_fast) = true; id(bl_apply).execute();' 
+  # Оновлення через HA (власник 07.11: «прошивку и обновление по сети без USB через HA»): у HA — сутність «Прошивка»
+  # (Панель HA → Оновлення → Встановити); файл firmware.ota.bin і manifest.json кладе в HA tools/publish_ota.py
+  # (/config/www/panel_ota, через інтеграцію Downloader). Версія — час збирання (components/http_request — копія штатного
+  # з цією зміною).
+  - platform: http_request
+    # хід оновлення — екраном оновлення (16.11, Т155; було вікно з текстом)
+    on_begin:
+      - lambda: |-
+          m2menu::close_now();
+          pui::activity();
+          id(cur_bl) = -1.0f;   // Т160: яскраво на весь час оновлення (див. вище)
+          id(bl_out)->set_level(powf(std::max(id(bl_base), 0.05f), 2.8f));
+          pui::ota_screen(pui::OTA_RECV, 0, 1);
+          id(sdcard)->bb_add("оновлення прошивки", "з Home Assistant");   // Т170, крок 2: чорна скринька
+    on_progress:
+      - lambda: 'pui::ota_screen(x >= 99.5f ? pui::OTA_CHECK : pui::OTA_RECV, x, 1);'
+    on_end:
+      - lambda: 'pui::ota_screen(pui::OTA_DONE, 100, 1);'
+    on_error:
+      - lambda: |-
+          pui::ota_screen(pui::OTA_FAIL, -1, 1, (int) x);
+          id(sdcard)->bb_add("оновлення не вдалося", str_sprintf("код %d", (int) x).c_str());
+      - delay: 12s
+      - lambda: 'pui::ota_screen(pui::OTA_OFF, 0, 1); id(bl_fast) = true; id(bl_apply).execute();' 
+
+http_request:
+  verify_ssl: false
+  timeout: 20s
+  # поза домом перевірка й завантаження оновлень ідуть через зовнішню адресу (Cloudflare відкидає «небраузерні» підписи)
+  useragent: "Mozilla/5.0 (ESP32; panel) AppleWebKit/537.36"
+
+update:
+  - platform: http_request
+    id: fw_update
+    name: Прошивка
+    source: http://${ha_local_default}/local/panel_ota/manifest.json   # удома/поза домом — rc_ota_src (settings.yaml)
+    update_interval: 30min
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # 10.11 (поза домом, чужа мережа): «couldn't get hostname … getaddrinfo() returns 202» — DNS із DHCP часом не відповідав
+  # панелі. Запасні DNS (lwIP переходить на наступний сервер, коли перший мовчить): 1.1.1.1 і 8.8.8.8; основний — з DHCP.
+  on_connect:
+    - lambda: |-
+        panel::dns_backup();
+        id(rtunnel)->set_home_wifi(panel::wifi_now() == "${home_ssid}");   // удома — канал не потрібен (10.11)
+  on_disconnect:
+    - lambda: id(rtunnel)->set_home_wifi_unknown();
+  ap:
+    ssid: "HA-Panel Fallback"
+    password: !secret panel_ap_password
+
+captive_portal:
+
+# web_server свідомо не вмикаємо: без пароля будь-хто в мережі міг би вимкнути заряд/розряд BMS або залити
+# прошивку через /update. (Знімок екрана на порту 80 — lvgl_screenshot — прибрано разом з LVGL 07.11; знімок — консоль USB.)
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: Europe/Kyiv
+    # 18.11: чорна скринька після виходу з глибокого сну пише рядки лише з часом від HA (годинник RTC за сон — до ±5 %)
+    on_time_sync:
+      - lambda: id(sdcard)->bb_time_synced();
+
+i2c:
+  - id: bus_i2c
+    sda: 16
+    scl: 15
+    frequency: 400kHz
+
+spi:
+  - id: bus_spi
+    clk_pin: 12
+    mosi_pin: 11
+    miso_pin: 13
+
+display:
+  - platform: mipi_spi
+    id: lcd
+    model: ILI9341
+    spi_id: bus_spi
+    cs_pin: 10
+    dc_pin: 46
+    data_rate: 40MHz
+    invert_colors: true
+    color_order: bgr
+    update_interval: never
+    auto_clear_enabled: false
+    # альбомна орієнтація (MADCTL); далі екран веде components/pui своїм виводом (esp_lcd, DMA) — mipi_spi лише
+    # ініціалізує матрицю і більше нічого не малює
+    rotation: 90
+    byte_order: little_endian
+
+output:
+  - platform: gpio
+    id: ts_rst  # скидання сенсора FT6336 (низький = скидання)
+    pin: 18
+  - platform: ledc
+    id: bl_out
+    pin: 45
+    frequency: 5000Hz
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    icon: mdi:brightness-6
+    output: bl_out
+    restore_mode: ALWAYS_ON
+    default_transition_length: 400ms
+  - platform: esp32_rmt_led_strip
+    id: rgb_led
+    name: Status LED
+    pin: 42
+    num_leds: 1
+    chipset: WS2812
+    channel_colors: GRB
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 600ms
+    effects:
+      - pulse:
+          name: Pulse
+          transition_length: 1100ms
+          update_interval: 1100ms
+          min_brightness: 8%
+          max_brightness: 100%
+      - pulse:
+          name: Pulse fast
+          transition_length: 450ms
+          update_interval: 450ms
+          min_brightness: 10%
+          max_brightness: 100%
+      # візерунки світлових сигналів (update_led задає led_pat і колір); у HA стан не шле — лише на зміні сигналу
+      - lambda:
+          name: Pattern
+          update_interval: 30ms
+          lambda: |-
+            const uint32_t t = millis();
+            float k = 1.0f;
+            switch (id(led_pat)) {
+              case 1: k = 0.06f + 0.94f * (0.5f - 0.5f * cosf(6.2832f * (float) (t % 2400) / 2400.0f)); break;   // повільне дихання
+              case 2: k = 0.10f + 0.90f * (0.5f - 0.5f * cosf(6.2832f * (float) (t % 900) / 900.0f)); break;     // швидке дихання
+              case 3: k = (t % 320) < 160 ? 1.0f : 0.0f; break;                                                   // часте блимання
+              case 4: { const uint32_t x = t % 1100; k = (x < 130 || (x >= 260 && x < 390)) ? 1.0f : 0.0f; break; }   // подвійне
+              case 5: k = (t % 3000) < 150 ? 1.0f : 0.0f; break;                                                  // раз на 3 с
+              default: k = 1.0f;
+            }
+            auto call = id(rgb_led).turn_on();
+            call.set_rgb(id(led_r), id(led_g), id(led_b));
+            call.set_brightness(std::max(0.004f, id(led_br) * k));
+            call.set_transition_length(0);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+# Сенсор FT6336 — код ПОТУЖНОГО РАДІО цілком (components/radio_touch: yoFT6336.cpp + core/touchscreen.cpp), власник
+# 05.11: «возьми весь код работы с радио — там все идеально работает». Опитування раз на >10 мс, натиск → ведення →
+# відпускання в останній точці; дотик до пригашеного екрана лише будить. Штатний touchscreen ESPHome прибрано: він
+# відпускав на першому ж порожньому читанні з відкладенням на такт, а мій фільтр «коротше 25 мс» у touch_latch на час
+# очікування показував LVGL «відпущено» посеред дотику — одне торкання «Говорити» вмикало й одразу вимикало помічника,
+# а під час прокрутки натискалось те, що під пальцем (05.11: «перепрыгивает по главным вкладкам»).
+radio_touch:
+  id: rtouch
+  i2c_id: bus_i2c
+  address: 0x38
+  touch_latch_id: tl
+  # Калібрування з ПОТУЖНОГО РАДІО для цієї самої плати (його ЖУРНАЛ, 16.09): біля країв FT6336 занижує
+  # координату — верхній край екрана читався 23, нижній 214 замість 0…239. Сира x сенсора — це висота екрана
+  # (поворот 90°). Точніше — «Налаштування → Калібрування сенсора» (поправка поверх цієї, components/touch_latch).
+  x_min: 23
+  x_max: 214
+  y_min: 0
+  y_max: 320
+  # скидання FT6336 — on_boot (пріоритет 700) через вихід ts_rst; мікросхемі треба ~300 мс до першого звертання
+  on_touch:
+    # клацання на дотик (Р4, як у радіо): коротке, тихе; не вночі й не на пригашений екран (той дотик лише будить)
+    - lambda: |-
+        // Т103 (12.11, власник: «звук касаний очень часто не работает сразу, только после нескольких касаний»): клацання 9 мс
+        // починалось тієї ж миті, що й вмикання підсилювача, а той прокидається ~0,1 с — перше клацання після кожного
+        // оголошення (після нього підсилювач вимикався) пропадало. Тепер підсилювач увімкнений, поки екран не пригашено
+        // (amp_sync), а якщо він усе ж спав — клацання чекає 120 мс (touch_click)
+        if (id(set_touch_snd).state && !id(bl_dark) && !id(amp_quiet)) id(touch_click).execute();
+        if (id(led_unread) != 0) { id(led_unread) = 0; id(update_led).execute(); }   // нове сповіщення побачено
+    - script.execute: bl_apply
+
+# Віддалене підключення (власник 05.11: «добавить функцию для удаленного подключения монитора, а не только по локальной
+# сети»): дім за CGNAT, тому поза домом панель сама тримає канал до HA через ha.example.com (components/api_tunnel;
+# у HA — custom_components/panel_tunnel). Удома — як завжди, напряму. Вимикач — у «Налаштуваннях» → «Мережа».
+api_tunnel:
+  id: rtunnel
+  # типові; під час запуску їх замінюють налаштування «Віддалене: …» (settings.yaml: rc_apply)
+  url_home: "ws://${ha_local_default}/api/panel_tunnel"
+  url_remote: "wss://${ha_remote_default}/api/panel_tunnel"
+  secret: !secret panel_tunnel_secret
+  ha_local: "http://${ha_local_default}"
+  ha_remote: "https://${ha_remote_default}"
+
+# дотики → екран (components/pui) і меню з радіо: поворот, поправка калібрування, журнал (components/touch_latch)
+touch_latch:
+  id: tl
+  scroll_limit: 20
+
+# «Налаштування» — меню з ПОТУЖНОГО РАДІО (components/m2menu): дотик, прокрутка, накат, хвиля, малювання — як у радіо
+m2menu:
+  id: radio_menu
+  pui_id: ui
+  touch_latch_id: tl
+
+# Консоль USB для самоперевірки (tools/panel.py): shot, tap, drag + команди нижче
+usb_console:
+  id: usbc
+  on_command:
+    - lambda: |-
+        int n = 0, m = 0;
+        if (sscanf(x.c_str(), "page %d", &n) == 1) { id(go_page).execute(n); id(usbc)->reply("ok"); }
+        else if (sscanf(x.c_str(), "demo %d", &n) == 1) { id(demo).execute(n); id(usbc)->reply("ok"); }
+        else if (x == "perf") id(usbc)->reply(pui::perf_report());
+        else if (x == "pop 0" || x == "pop 1") { pui::pop_mode(x == "pop 1"); id(usbc)->reply(x); }   // Т168: замір появи вікон
+        else if (x == "scr 0" || x == "scr 1") { pui::scroll_mode(x == "scr 1"); id(usbc)->reply(x); }   // Т169: замір прокрутки
+        else if (x == "sd test") { id(sdcard)->request(panel_sd::PanelSd::REQ_TEST); id(usbc)->reply(x); }   // Т170: швидкість карти
+        else if (x == "sd ls") { id(sdcard)->request(panel_sd::PanelSd::REQ_LS); id(usbc)->reply(x); }   // Т170: корінь карти в журнал
+        // Т171: «sd sim» / «sd sim fail» — екран ходу підготовки без карти; «sd ask» — знову спитати (якщо карта не
+        // підготовлена). «sd lock» (блокування підготовки на час перевірки) прибрано 17.11: воно мовчки з'їло натискання
+        // власника «Підготувати» у вікні
+        else if (x == "sd sim" || x == "sd sim fail") { id(sd_sim).execute(x == "sd sim fail"); id(usbc)->reply(x); }
+        else if (x == "sd ask") { id(sd_prompt_seen) = id(sdcard)->prompt_seq() - 1; id(usbc)->reply(x); }
+        // 18.11: «sd unprep» — прибрати порожню службову теку panel/cache: карта знову «не підготовлена», вікно-питання
+        // з'являється (перевірка кнопки «Підготувати» у вікні на підготовленій карті)
+        else if (x == "sd unprep") { id(sdcard)->request(panel_sd::PanelSd::REQ_UNPREP); id(usbc)->reply(x); }
+        // 18.11 (Т170, крок 2): «sd bb» — стан чорної скриньки й останні рядки сьогоднішнього файлу — у журнал
+        // 18.11: «sd bb 08:40» — 25 рядків від цього часу, «sd bb події» — лише події дня, спереду можна день: «sd bb 2026-11-17 події»
+        else if (x == "sd bb" || x.rfind("sd bb ", 0) == 0) { id(sdcard)->bb_query(x.size() > 6 ? x.c_str() + 6 : ""); id(usbc)->reply(x); }
+        // 18.11 (Т170, крок 3): «Графіки» — «lg demo» вигаданий місяць (перевірка знімком без карти), «lg real» — знову з карти
+        else if (x == "lg demo") { pui::log_demo(); id(usbc)->reply(x); }
+        else if (x == "lg real") { id(sdcard)->bb_graph_request(); id(usbc)->reply(x); }
+        // 18.11 (Т170, крок 4): голос без HA — «voice get http://…/voice.pvp» (пакет на карту), «voice say now h14 m35 . bat p87»,
+        // «voice status» (стан голосом, як «Говорити» без HA), «voice info» (у журнал)
+        else if (x.rfind("voice get ", 0) == 0) { id(sdcard)->voice_get(x.c_str() + 10); id(usbc)->reply(x); }
+        else if (x.rfind("voice say ", 0) == 0) { id(vo_pending) = x.substr(10); id(vo_pending_ms) = millis() | 1; id(vo_pending_force) = true; id(usbc)->reply(x); }
+        else if (x == "voice status") { id(vo_say_status).execute(); id(usbc)->reply(x); }
+        // 18.11 (Т170, крок 5): медіатека — «sd get http://… /Аудіокниги/Книга/01.mp3» (файл на карту по мережі), «media ls /Музика»
+        // (перелік — у журнал), «media play /Музика 01.mp3» (грати теку з цього файлу; тека — та, що в переліку)
+        else if (x.rfind("sd get ", 0) == 0) {
+          const size_t sp = x.find(' ', 7);
+          if (sp != std::string::npos) id(sdcard)->card_get(x.substr(7, sp - 7).c_str(), x.c_str() + sp + 1);
+          id(usbc)->reply(x);
+        }
+        else if (x.rfind("sd rm ", 0) == 0) { id(sdcard)->card_rm(x.c_str() + 6); id(usbc)->reply(x); }
+        else if (x.rfind("media ls", 0) == 0) { id(sdcard)->media_ls(x.size() > 9 ? x.c_str() + 9 : ""); id(usbc)->reply(x); }
+        else if (x.rfind("media play ", 0) == 0) {
+          const size_t sp = x.find(' ', 11);
+          if (sp != std::string::npos) {
+            id(media_take_list).execute();
+            auto &f = id(media_files);
+            const std::string want = x.substr(sp + 1);
+            for (int i = 0; i < (int) f.size(); i++)
+              if (f[i] == want) { id(media_start).execute(i, 0); break; }
+          }
+          id(usbc)->reply(x);
+        }
+        else if (x == "voice info") { ESP_LOGI("voice", "голос без HA: %s; вимикач %s; світло %d; HA %s", id(sdcard)->voice_status().c_str(), id(set_voice_off).state ? "увімк." : "вимк.", id(vo_grid), global_api_server->is_connected() ? "є" : "немає"); id(usbc)->reply(x); }
+        else if (x == "otacheck") { id(fw_update)->update(); id(usbc)->reply("otacheck: читаю manifest.json"); }
+        else if (x == "otastate") {
+          auto *u = id(fw_update);
+          id(usbc)->reply(str_sprintf("ota: стан %d, стоїть «%s», доступна «%s», md5 %s, url %s, помилка %d, попередження %d",
+                                      (int) u->state, u->update_info.current_version.c_str(), u->update_info.latest_version.c_str(),
+                                      u->update_info.md5.c_str(), u->update_info.firmware_url.c_str(), (int) u->status_has_error(),
+                                      (int) u->status_has_warning()));
+        }
+        else if (x == "tasks") {
+          // на якому ядрі й з яким пріоритетом задачі (екран ділить ядро 1 з головним циклом)
+          std::string out;
+          for (const char *n : {"pui", "loopTask", "duplex_i2s", "mww", "api_tunnel", "usb_console", "med", "ann", "ann_read", "med_read",
+                                "ann_dec", "med_dec", "mixer", "resampler", "speaker", "va", "tiT", "wifi", "btController", "BTC_TASK", "BTU_TASK"}) {
+            TaskHandle_t h = xTaskGetHandle(n);
+            if (h == nullptr) continue;
+            const BaseType_t core = xTaskGetCoreID(h);
+            out += str_sprintf("%s:%s/p%u/вільно %u ", n, core == tskNO_AFFINITY ? "*" : std::to_string((int) core).c_str(),
+                               (unsigned) uxTaskPriorityGet(h), (unsigned) uxTaskGetStackHighWaterMark(h));
+          }
+          out += str_sprintf("| внутр. вільно %u, мін %u, найбільший блок %u", (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                             (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                             (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+          id(usbc)->reply(out);
+          ESP_LOGI("ui", "%s", out.c_str());   // 16.11: і в журнал — видно по мережі
+        }
+        // 16.11 (Т165): «bat trace 1|0» — секундні середні акумулятора, живлення ззовні, утримання — у журнал
+        else if (x == "bat trace 1" || x == "bat trace 0") { id(bat_trace) = x == "bat trace 1"; id(usbc)->reply(x); }
+        // 16.11 (Т158): «cpu N» — хто скільки бере процесора за N секунд (1…30), у журнал
+        else if (sscanf(x.c_str(), "cpu %d", &n) == 1 && n >= 1 && n <= 30) {
+          id(cpu_sample).execute(n);
+          id(usbc)->reply(str_sprintf("cpu: замір %d с — у журналі", n));
+        }
+        else if (x == "codec") {
+          // регістри ES8311 (як дамп у радіо): 00–45 і FD (ідентифікатор)
+          std::string out;
+          for (int r = 0; r <= 0x45; r++) {
+            uint8_t v = 0;
+            if (id(codec)->read_register((uint8_t) r, &v, 1) == i2c::ERROR_OK) out += str_sprintf("%02X=%02X ", r, v);
+          }
+          uint8_t idv = 0;
+          id(codec)->read_register(0xFD, &idv, 1);
+          id(usbc)->reply(out + str_sprintf("FD=%02X", idv));
+        }
+        else if (sscanf(x.c_str(), "codec %x %x", &n, &m) == 2) {
+          uint8_t v = (uint8_t) m;
+          id(codec)->write_register((uint8_t) n, &v, 1);
+          uint8_t rb = 0;
+          id(codec)->read_register((uint8_t) n, &rb, 1);
+          id(usbc)->reply(str_sprintf("codec %02X := %02X, читаю %02X", n, v, rb));
+        }
+        else if (x == "beep") { if (!id(amp_quiet)) id(amp_en).turn_on(); id(duplex)->beep(1500, 1000); id(usbc)->reply("beep 1 kHz 1.5 s"); }
+        else if (x == "quiet 1" || x == "quiet 0") {
+          id(amp_quiet) = x.back() == '1';
+          if (id(amp_quiet)) id(amp_en).turn_off();
+          id(usbc)->reply(id(amp_quiet) ? "quiet: підсилювач не вмикається" : "quiet: звичайно");
+        }
+        else if (x == "aud") { id(usbc)->reply(id(spk).report()); }
+        else if (x.rfind("netguard ", 0) == 0) {   // перевірка сторожа мережі: удавати, що мережі немає, перезапуск через N с
+          panel::netguard_test_s() = (uint32_t) atoi(x.c_str() + 9);
+          id(usbc)->reply(str_sprintf("netguard: %s", panel::netguard_test_s() ? (std::to_string(panel::netguard_test_s()) + " с").c_str() : "вимк"));
+        }
+        else if (x == "bars") {   // риски радіо: останні 3,2 с кожної смуги — у журнал (читається й по мережі)
+          for (int k = 0; k < 5; k++) ESP_LOGI("radio", "риски, смуга %d, дБ: %s", k, id(spk).meter_trace(k, false).c_str());
+          for (int k = 0; k < 5; k++) ESP_LOGI("radio", "риски, смуга %d, висота %%: %s", k, id(spk).meter_trace(k, true).c_str());
+          id(usbc)->reply("bars → журнал");
+        }
+        else if (x == "menu") { m2menu::open(); id(usbc)->reply("menu open"); }
+        else if (x == "bat") {   // 15.11: акумулятор панелі — сирі числа (перевірка значка й «чи є акумулятор»)
+          const auto &s = panel_bat::st();
+          id(usbc)->reply(str_sprintf("bat mv=%u pct=%d power=%d host=%d guess=%d full=%d last4s=%u..%u evals=%u show=%d",
+                                      (unsigned) s.mv, (int) s.pct, (int) s.power, (int) s.host, (int) s.charging_guess, (int) s.full,
+                                      (unsigned) s.last_lo, (unsigned) s.last_hi, (unsigned) s.evals, (int) id(set_bat_sb).state));
+          ESP_LOGI("bat", "mv=%u pct=%d power=%d host=%d guess=%d full=%d last4s=%u..%u evals=%u", (unsigned) s.mv, (int) s.pct,
+                   (int) s.power, (int) s.host, (int) s.charging_guess, (int) s.full, (unsigned) s.last_lo, (unsigned) s.last_hi,
+                   (unsigned) s.evals);
+        }
+        // 15.11: сон при розряді (components/lowbat_guard). «lowbat» — стан; «lowbat show» — значок 5 с (знімком перевірити
+        // вигляд); «lowbat test» — справжній сон: 4 пробудження по 20 с, на 2-му значок, потім прокидається сама (~1,5 хв
+        // панелі немає в мережі)
+        else if (x == "lowbat") {
+          char b[300];
+          snprintf(b, sizeof b, "lowbat on=%d boot_mv=%d boot=%s woke_charge=%d report=%s", (int) lowbat_guard::enabled(),
+                   lowbat_guard::boot_mv(), lowbat_guard::boot_reason(), (int) lowbat_guard::woke_on_charge(),
+                   lowbat_guard::report().empty() ? "—" : lowbat_guard::report().c_str());
+          id(usbc)->reply(b);
+          ESP_LOGI("lowbat", "%s", b);
+        }
+        else if (x == "lowbat show") { id(lowbat_show).execute(); id(usbc)->reply("lowbat: значок на 5 с"); }
+        // 15.11, 23:4x: анімація зарядки (як у міні-завантажувачі) — знімком перевірити вигляд; «lowbat charge test» —
+        // вимкнення за справжніми правилами (16.11: лише дотик — без зарядки значок, на зарядці анімація й запуск), без події
+        // в HA, не довше 10 хв
+        else if (x == "lowbat charge show") { id(lowbat_charge_show).execute(); id(usbc)->reply("lowbat: анімація зарядки 3,6 с"); }
+        // 16.11 (Т155): екран оновлення — перевірити вигляд знімком: «ota show 45», «ota show done», «ota show fail», «ota hide»
+        else if (x.rfind("ota show", 0) == 0) {
+          const std::string a = x.size() > 9 ? x.substr(9) : "0";
+          if (a == "done") pui::ota_screen(pui::OTA_DONE, 100, 0);
+          else if (a == "fail") pui::ota_screen(pui::OTA_FAIL, -1, 0, 0x8B);
+          else pui::ota_screen(pui::OTA_RECV, (float) atoi(a.c_str()), 0);
+          id(usbc)->reply("ota show " + a);
+        }
+        else if (x == "ota hide") { id(ota_sim).stop(); pui::ota_screen(pui::OTA_OFF, 0, 0); id(usbc)->reply("ota hide"); }
+        // 16.11 (Т160): «ota sim» — хід оновлення без прошивки (раз на секунду нерівні кроки 1…6 %, як прийом по Wi-Fi, ~30 с;
+        // знімками видно рівний хід); «ota trace» — що показав екран під час справжнього оновлення перед цим запуском
+        else if (x == "ota sim") { id(ota_sim).execute(); id(usbc)->reply("ota sim: хід оновлення ~30 с, без прошивки"); }
+        else if (x == "ota trace") {
+          const std::string t = pui::ota_trace();
+          ESP_LOGI("ui", "%s", t.c_str());
+          id(usbc)->reply(t);
+        }
+        else if (x == "lowbat charge test") {
+          id(usbc)->reply("lowbat: перевірка вимкнення — зарядка будить сама (анімація й запуск), дотик — значок, не довше 10 хв");
+          id(lowbat_sleep).execute(-1);
+        }
+        // 16.11: стан ШІМ підсвітки (регістри LEDC) — чи йде таймер після міні-завантажувача (екран не темний)
+        else if (x == "bl regs") {
+          const std::string r = lowbat_guard::ledc_state();
+          id(usbc)->reply(r);
+          ESP_LOGI("bl", "%s", r.c_str());
+        }
+        // 15.11: «Вимкнути панель» — «poweroff» справжнє (будить лише дотик), «poweroff test» — ще й таймер 20 с (перевірка без рук)
+        else if (x == "poweroff") { id(usbc)->reply("poweroff: сон до дотику"); id(power_off).execute(0); }
+        else if (x == "poweroff test") { id(usbc)->reply("poweroff test: сон до дотику або 20 с"); id(power_off).execute(20); }
+        else if (x == "lowbat test") {
+          id(usbc)->reply("lowbat: перевірка — сон 4×20 с, значок на 2-му пробудженні");
+          id(lowbat_sleep).execute(4);
+        }
+        else if (x == "menu close") { m2menu::close_now(); id(usbc)->reply("menu close"); }
+        else if (x == "menu items") { m2::M.dumpTop(); id(usbc)->reply("menu items → журнал"); }
+        else if (x == "m2perf") {
+          auto &m = m2::M;
+          id(usbc)->reply(str_sprintf("m2perf frames=%u strips=%u draw_us=%u xfer_us=%u max_us=%u tick_us=%u open=%d",
+                                      (unsigned) m.pfFrames, (unsigned) m.pfStrips, (unsigned) m.pfDrawUs, (unsigned) m.pfXferUs,
+                                      (unsigned) m.pfMaxUs, (unsigned) m.pfTickUs, (int) m2menu::is_open()));
+          m.pfFrames = m.pfStrips = m.pfDrawUs = m.pfXferUs = m.pfMaxUs = m.pfTickUs = 0;
+        }
+        else if (x == "talk") { id(talk).execute(); id(usbc)->reply("talk"); }
+        else if (x == "saver") { id(saver_show).execute(); id(usbc)->reply("saver on"); }
+        else if (x == "saver off") { id(saver_hide).execute(); id(usbc)->reply("saver off"); }
+        else if (x == "va") {
+          id(usbc)->reply(str_sprintf("va running=%d mww running=%d mic_mute=%d va_phase=%d api=%d",
+                                      (int) id(va).is_running(), (int) id(mww).is_running(), (int) id(mic_mute).state,
+                                      id(va_phase), (int) global_api_server->is_connected()));
+        }
+        else if (x == "va start") { id(va).request_start(false, true); id(usbc)->reply("va start requested"); }
+        else if (x == "va stop") { id(va).request_stop(); id(usbc)->reply("va stop requested"); }
+        else if (x == "ww start") { id(mww).start(); id(usbc)->reply("mww start"); }
+        // 16.11 (Т158): замір задачі слова-пробудження раз на 2 с у журнал (без «1» — лише коли буфер скидався)
+        else if (x == "ww diag 1" || x == "ww diag 0") { micro_wake_word::set_diag(x == "ww diag 1"); id(usbc)->reply(x); }
+        else if (x == "ble tx") { panel_ble::max_tx_power(); id(usbc)->reply("ble tx +20 dBm"); }
+        else if (x.rfind("ble timeout ", 0) == 0) {
+          int t = atoi(x.c_str() + 12);
+          esp_err_t e = panel_ble::conn_timeout("${bms1_mac}", (uint16_t) t);
+          id(usbc)->reply(str_sprintf("ble timeout %d -> %s", t, esp_err_to_name(e)));
+        }
+        else if (x == "wifi") { id(usbc)->reply(panel::wifi_report()); }
+        else if (x == "wifiscan") { id(wifi_scan_start).execute(); id(usbc)->reply("wifiscan started"); }
+        // рішення «повертатись додому» без дії: `wifihome` — для домашньої мережі, `wifihome sim НАЗВА` — ніби домашня — НАЗВА
+        // перевірка «Підключити» без рук тим самим скриптом: `wifijoin НАЗВА ПАРОЛЬ` (неіснуюча назва — перевірка відкату)
+        else if (x.rfind("wifijoin ", 0) == 0) {
+          std::string rest = x.substr(9);
+          size_t sp = rest.find(' ');
+          id(sel_ssid) = sp == std::string::npos ? rest : rest.substr(0, sp);
+          id(wf_new_pass) = sp == std::string::npos ? std::string("") : rest.substr(sp + 1);
+          id(wifi_connect).execute();
+          id(usbc)->reply("wifijoin started: " + id(sel_ssid));
+        }
+        else if (x == "wifiap") {
+          // чи хтось підключений до запасної точки панелі (щоб досліди з Wi-Fi не обривали телефон власника)
+          wifi_sta_list_t l{};
+          esp_err_t e = esp_wifi_ap_get_sta_list(&l);
+          id(usbc)->reply(str_sprintf("ap active=%d clients=%d (%s)", (int) wifi::global_wifi_component->is_ap_active(),
+                                      e == ESP_OK ? l.num : -1, esp_err_to_name(e)));
+        }
+        else if (x == "wifihome" || x.rfind("wifihome sim ", 0) == 0) {
+          const uint32_t now = millis();
+          auto sta = wifi::global_wifi_component->get_sta();
+          auto ss = sta.get_ssid();
+          std::string cfg(ss.c_str(), ss.size()), why;
+          std::string home = x == "wifihome" ? std::string("${home_ssid}") : x.substr(13);
+          const uint32_t since = id(wf_home_try) ? now - id(wf_home_try) : 0xFFFFFFFFu;
+          const uint32_t off = network::is_connected() || id(wf_off_since) == 0 ? 0 : now - id(wf_off_since);
+          bool go = panel::wifi_home_decide(id(set_wifi_home).state, network::is_connected(), off, since, cfg, home, why);
+          id(usbc)->reply(why + (go ? " → повернулась би" : " → ні"));
+        }
+        // досліди з прийомом Wi-Fi: Bluetooth ділить з Wi-Fi радіо й антену
+        else if (x == "ble off") { esp32_ble::global_ble->disable(); id(usbc)->reply("ble off"); }
+        // співіснування Wi-Fi і Bluetooth на одному радіо (07.11: BMS відпадає, поки панель тягне звук по Wi-Fi):
+        // «coex bt» — перевага Bluetooth, «coex wifi» — Wi-Fi, «coex balance» — як типово
+        else if (x.rfind("coex ", 0) == 0) {
+          std::string m = x.substr(5);
+          esp_coex_prefer_t pr = m == "bt" ? ESP_COEX_PREFER_BT : (m == "wifi" ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE);
+          esp_err_t e = esp_coex_preference_set(pr);
+          id(usbc)->reply(str_sprintf("coex %s -> %s", m.c_str(), esp_err_to_name(e)));
+        }
+        else if (x == "ble on") { esp32_ble::global_ble->enable(); id(usbc)->reply("ble on"); }
+        else if (x == "soundtest") { id(sound_test).execute(); id(usbc)->reply("soundtest started"); }
+        else if (x == "tunnel" || x == "tunnel 0" || x == "tunnel 1" || x == "tunnel 2") {   // перевірка з дому: 1 — вдавати «не вдома» (TLS, інтернет), 2 — канал по локальній мережі без TLS
+          if (x.size() > 7) id(rtunnel)->set_force_remote(x.back() - '0');
+          id(usbc)->reply(str_sprintf("tunnel: %s%s, увімк=%d, прийнято %u, надіслано %u, з'єднань %u, відкинуто %u", id(rtunnel)->state_text(),
+                                      id(rtunnel)->force_remote() == 1 ? " (вдаю не вдома)" : (id(rtunnel)->force_remote() == 2 ? " (канал по локальній)" : ""), (int) id(rtunnel)->enabled(),
+                                      (unsigned) id(rtunnel)->bytes_in(), (unsigned) id(rtunnel)->bytes_out(),
+                                      (unsigned) id(rtunnel)->sessions(), (unsigned) id(rtunnel)->stale_in()));
+        }
+        else if (x == "touchlog 0" || x == "touchlog 1") { id(tl)->set_log(x.back() == '1'); id(usbc)->reply(x); }
+        else if (x == "calib") { id(cal_run).execute(); id(usbc)->reply("calib started"); }
+        else if (x == "corr") { id(usbc)->reply(str_sprintf("corr sx=%.3f ox=%.1f sy=%.3f oy=%.1f", id(tl)->sx(), id(tl)->ox(), id(tl)->sy(), id(tl)->oy())); }
+        else if (x == "audio") { id(usbc)->reply(id(duplex)->levels()); }
+        else if (x == "amp off") { id(amp_en).turn_off(); id(usbc)->reply("amp off"); }
+        else if (x == "lcdshot") {
+          // справжній знімок: пам'ять самого екрана (RAMRD), а не кадр у пам'яті
+          auto *buf = (uint16_t *) heap_caps_malloc(320 * 240 * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+          if (buf != nullptr && pui::read_lcd(buf)) id(usbc)->send_image(320, 240, buf);
+          else id(usbc)->reply("lcdshot failed");
+          if (buf != nullptr) heap_caps_free(buf);
+        }
+        else id(usbc)->reply("? " + x);
+
+# Екран без LVGL (07.11, власник: «путь один — lvgl вырезать полностью … используй векторное ускорение и оптимизацию
+# как в радио»; «также быстро работает графика в проекте для глухих»): components/pui — окрема задача дисплея малює
+# сцену в кадр у PSRAM згладженими примітивами (m2::Gfx радіо), порівнює плитки з тим, що на екрані, і шле лише змінене
+# двома смугами DMA (hearing-link: rxstrip.h); переходи — зсувом двох знімків. 40 МГц — 80 на цій платі дає «месиво»
+# (перевірено в радіо). 17 рядків смуги (2 × 10,6 КБ внутрішньої DMA-пам'яті): з 30 рядками Bluetooth писав
+# «BLE_INIT: Malloc failed» (03.11, v3.1).
+pui:
+  id: ui
+  touch_latch_id: tl
+  cs_pin: 10
+  dc_pin: 46
+  data_rate: 40MHz
+  # 16 рядків = рядок плиток (2 × 10 КБ внутрішньої DMA-пам'яті; 07.11 — менше на 1,3 КБ: її бракувало HTTP-клієнту)
+  lines: 16
+  fonts: {s: f_s, m: f_m, t: f_t, xl: f_xl, icon: f_icon, big: f_big, wx_m: wx_m, wx_l: wx_l, wx_ps: wx_ps, wx_pl: wx_pl}
+
+number:
+  - platform: template
+    id: bl_level
+    name: Screen brightness
+    icon: mdi:brightness-6
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 80
+    restore_value: true
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+
+# 18.11.2026: усе, що прошивка раніше качала під час збирання, — тепер у репозиторії (збирання без інтернету й без ризику,
+# що чужий репозиторій зміниться чи зникне): jk_bms_ble — копія syssi/esphome-jk-bms (коміт e6296221cd2f, 17.11.2026,
+# Apache-2.0) у components/jk_bms_ble; шрифти — fonts/; моделі слів-пробудження — wake_models/ (voice_duplex.yaml).
+external_components:
+  - source:
+      type: local
+      path: components
+    # speaker — копія штатного (Т100, 12.11): стек читача звуку в PSRAM (components/speaker/media_player/audio_pipeline.cpp)
+    # micro_wake_word — копія штатного (Т105, 13.11): буфер звуку 640 мс замість 120 (components/micro_wake_word/micro_wake_word.cpp)
+    # lowbat_guard — сон при розряді (15.11)
+    components: [duplex_i2s, pui, usb_console, font, touch_latch, voice_assistant, audio, m2menu, radio_touch, api_tunnel, http_request, spi, speaker,
+                 micro_wake_word, lowbat_guard, panel_sd, jk_bms_ble]
+
+binary_sensor:
+  # Дані з HA для екрана
+  - platform: homeassistant
+    id: ha_grid
+    entity_id: binary_sensor.grid_available
+    trigger_on_initial_state: true
+    on_state:
+      - script.execute: draw_energy
+      - script.execute: draw_status
+      - script.execute: update_led
+  - platform: homeassistant
+    id: ha_alarm
+    entity_id: binary_sensor.m_dnipro_ta_dniprovska_teritorialna_gromada_air
+    trigger_on_initial_state: true
+    on_state:
+      - script.execute: draw_status
+      - script.execute: draw_home
+      - script.execute: update_led
+  - platform: homeassistant
+    id: ha_notify_voice
+    entity_id: input_boolean.notify_voice_panel
+  # Т136 (15.11): сповіщення HA вікном-таблицею — вимикач у HA, на панелі — «Голос» → «Сповіщення» → «Показувати вікном»
+  - platform: homeassistant
+    id: ha_notify_window
+    entity_id: input_boolean.notify_panel_window
+  - platform: homeassistant
+    id: ha_light
+    entity_id: light.sonoff_1001889aeb
+    trigger_on_initial_state: true
+    on_state:
+      - script.execute: draw_ctrl
+
+sensor:
+  # Акумулятор самої панелі (TP4054, АЦП на IO9) — з 15.11 у battery.yaml (код ПОТУЖНОГО РАДІО: значок, заряд, заряджання)
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: uptime
+    name: Uptime
+    entity_category: diagnostic
+  # Дані з HA для екрана
+  - platform: homeassistant
+    id: ha_soc
+    entity_id: sensor.battery_soc
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_house
+    entity_id: sensor.house_power
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_load
+    entity_id: sensor.inverter_load_power
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_bp
+    entity_id: sensor.inv_battery_power
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_rt
+    entity_id: sensor.battery_runtime
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_gridv
+    entity_id: sensor.inv_grid_voltage
+    on_value:
+      - script.execute: draw_energy
+  # 14.11 (власник: «добавить на дисплей общее потребление с сети (Вт\кВт)»): усе, що квартира бере з мережі (автомат на
+  # вводі: дім разом із зарядом батареї) — шаблон HA «Квартира: з мережі»
+  - platform: homeassistant
+    id: ha_grid_in
+    entity_id: sensor.grid_import_power
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_light_br
+    entity_id: light.sonoff_1001889aeb
+    attribute: brightness
+    on_value:
+      - script.execute: draw_ctrl
+  - platform: homeassistant
+    id: ha_wtemp
+    entity_id: weather.forecast_home_assistant
+    attribute: temperature
+    on_value:
+      - script.execute: draw_home
+  # кімната — датчик AHT10 годинника Informer Clock (MQTT, 07.11): у рядку стану на всіх сторінках
+  - platform: homeassistant
+    id: ha_room_t
+    entity_id: sensor.godinnik_aht10_temperature
+    on_value:
+      - script.execute: draw_room
+  - platform: homeassistant
+    id: ha_room_h
+    entity_id: sensor.godinnik_aht10_humidity
+    on_value:
+      - script.execute: draw_room
+  - platform: homeassistant
+    id: ha_whum
+    entity_id: weather.forecast_home_assistant
+    attribute: humidity
+    on_value:
+      - script.execute: draw_home
+  - platform: homeassistant
+    id: ha_wwind
+    entity_id: weather.forecast_home_assistant
+    attribute: wind_speed
+    on_value:
+      - script.execute: draw_home
+
+text_sensor:
+  # Таймер із HA (timer.taimer_paneli, голосом «таймер на 5 хвилин»): стан і час закінчення; лишок рахує панель сама (07.11)
+  # Б80: погода по годинах на сьогодні/завтра/післязавтра (input_text.panel_forecast_d0…d2, tools/mk_forecast.py у HA)
+  - platform: homeassistant
+    id: ha_fc_d0
+    entity_id: input_text.panel_forecast_d0
+    on_value:
+      - lambda: if (pui::page() == 11 && id(fcd_day) == 0) id(fcd_draw).execute();
+  - platform: homeassistant
+    id: ha_fc_d1
+    entity_id: input_text.panel_forecast_d1
+    on_value:
+      - lambda: if (pui::page() == 11 && id(fcd_day) == 1) id(fcd_draw).execute();
+  - platform: homeassistant
+    id: ha_fc_d2
+    entity_id: input_text.panel_forecast_d2
+    on_value:
+      - lambda: if (pui::page() == 11 && id(fcd_day) == 2) id(fcd_draw).execute();
+  # Подія для світлодіода (HA script.notify_send пише «вид|мітка часу» в input_text.panel_event при кожному сповіщенні —
+  # і вночі, коли голосом не каже): спалах кольором події і «нове сповіщення», доки не торкнуться екрана
+  - platform: homeassistant
+    id: ha_event
+    entity_id: input_text.panel_event
+    on_value:
+      - lambda: |-
+          static const char *const names[] = {"", "alarm", "clear", "grid_off", "grid_on", "warn", "fault", "ok", "done", "info"};
+          static const uint16_t dur[] = {0, 10000, 6000, 6000, 6000, 8000, 8000, 2500, 6000, 4000};
+          const size_t p = x.find('|');
+          if (p == std::string::npos) return;
+          const std::string kind = x.substr(0, p);
+          const long ts = atol(x.c_str() + p + 1);
+          auto t = id(ha_time).now();
+          // стан після підключення до HA (давня подія) — не спалах
+          if (!t.is_valid() || ts <= 0 || std::labs((long) t.timestamp - ts) > 180) return;
+          int k = 9;
+          for (int i = 1; i < 10; i++)
+            if (kind == names[i]) { k = i; break; }
+          id(led_flash_kind) = k;
+          id(led_flash_until) = (millis() + dur[k]) | 1;
+          auto sev = [](int v) { return (v == 1 || v == 6) ? 3 : ((v == 3 || v == 5) ? 2 : 1); };
+          if (id(led_unread) == 0 || sev(k) >= sev(id(led_unread))) id(led_unread) = k;
+          id(led_unread_ms) = millis();
+          ESP_LOGI("led", "подія HA «%s» — спалах %u мс", kind.c_str(), (unsigned) dur[k]);
+      - script.execute: update_led
+  - platform: homeassistant
+    id: ha_tmr_state
+    entity_id: timer.taimer_paneli
+    on_value:
+      - script.execute: draw_timer
+  - platform: homeassistant
+    id: ha_tmr_end
+    entity_id: timer.taimer_paneli
+    attribute: finishes_at
+    on_value:
+      - script.execute: draw_timer
+  # стан світильника рядком: «unavailable» двійковий датчик HA не приймає («Can't convert 'unavailable'»), і «Керування»
+  # показувало світильник, що не в мережі, як звичайний (04.11, Sonoff D1 недоступний з 21:16)
+  - platform: homeassistant
+    id: ha_light_st
+    entity_id: light.sonoff_1001889aeb
+    on_value:
+      - script.execute: draw_ctrl
+  - platform: homeassistant
+    id: ha_bstate
+    entity_id: sensor.battery_state
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_mode
+    entity_id: sensor.anenji_4200_protocol_1_operating_mode
+    on_value:
+      - script.execute: draw_energy
+  - platform: homeassistant
+    id: ha_cut
+    entity_id: sensor.battery_cutoff_text
+    on_value:
+      - script.execute: draw_energy
+  # прогноз для вікна «Прогноз» (автоматизація HA panel_forecast кожні 30 хв): сьогодні + 3 дні й 18 год кроком 3 год
+  - platform: homeassistant
+    id: ha_fc_days
+    entity_id: input_text.panel_forecast_days
+    on_value:
+      - script.execute: draw_fc
+  - platform: homeassistant
+    id: ha_fc_hours
+    entity_id: input_text.panel_forecast_hours
+    on_value:
+      - script.execute: draw_fc
+  # 09.11 (Р5): «Споживання» — 7 діб «Пн:12.7:14.9;…» (автомат HA panel_energy_days, tools/mk_energy_days.py)
+  - platform: homeassistant
+    id: ha_energy_days
+    entity_id: input_text.panel_energy_days
+    on_value:
+      - script.execute: draw_stats
+  - platform: homeassistant
+    id: ha_weather
+    entity_id: weather.forecast_home_assistant
+    on_value:
+      - script.execute: draw_home
+
+interval:
+  - interval: 1s   # лишок таймера в рядку стану; світлодіод — кінець спалаху, ніч, нове сповіщення (без змін нічого не шле)
+    then:
+      - script.execute: draw_timer
+      - script.execute: update_led
+  - interval: 5s
+    then:
+      - script.execute: draw_status
+      - script.execute: draw_bms
+      - script.execute: draw_stats_now
+
+script:
+  # 16.11 (Т158): консоль «cpu N» — дві вибірки лічильників задач через N секунд (panel_cpu.h)
+  - id: cpu_sample
+    mode: single
+    parameters:
+      secs: int
+    then:
+      - lambda: panel_cpu::start();
+      - delay: !lambda return (uint32_t) secs * 1000;
+      - lambda: panel_cpu::report();
+  # 16.11 (Т160): консоль «ota sim» — екран оновлення з ходом, як від справжнього прийому з HA (події раз на секунду,
+  # кроки нерівні), але без прошивки: перевірити рівний хід знімками
+  - id: ota_sim
+    mode: restart
+    then:
+      - lambda: |-
+          id(ota_sim_pct) = 0;
+          pui::ota_screen(pui::OTA_RECV, 0, 1);
+      - while:
+          condition:
+            lambda: return id(ota_sim_pct) < 99.5f;
+          then:
+            - delay: 1s
+            - lambda: |-
+                id(ota_sim_pct) = std::min(100.0f, id(ota_sim_pct) + 1.0f + (float) (esp_random() % 500) / 100.0f);
+                pui::ota_screen(id(ota_sim_pct) >= 99.5f ? pui::OTA_CHECK : pui::OTA_RECV, id(ota_sim_pct), 1);
+      - delay: 1500ms
+      - lambda: 'pui::ota_screen(pui::OTA_DONE, 100, 1);'
+      - delay: 2s
+      - lambda: 'pui::ota_screen(pui::OTA_OFF, 0, 1);'
+  # Один раз після запуску: усі дані — у модель екрана (components/pui; малює задача дисплея сама)
+  - id: ui_init
+    then:
+      - lambda: pui::flag(pui::F_ANIM, id(set_anim).state);
+      - script.execute: draw_status
+      - script.execute: draw_energy
+      - script.execute: draw_bms
+      - script.execute: draw_home
+      - script.execute: draw_ctrl
+      - script.execute: draw_fc
+      - script.execute: draw_room
+      - script.execute: draw_timer
+      - script.execute: draw_voice
+
+  # Перехід між сторінками: зсув у бік обраної (pui: знімок старого екрана й нова сторінка, кадри зсуву — упритул),
+  # вказівник під кнопкою їде слідом; BMS ↔ «Подробиці», «Прогноз» ↔ «По годинах» — по вертикалі
+  # 09.11 (Р5): сторінка «Споживання» — стовпчики за 7 діб і підсумок
+  # 10.11 (власник: «статистика в панели дисплея не информативна»): угорі — тиждень і середнє; картка вибраного дня (дата,
+  # усе, мережа й батарея з часткою, зараз чи порівняння із середнім); дотик по стовпчику — цей день (A_ST_SEL)
+  - id: draw_stats
+    then:
+      - lambda: |-
+          using namespace panel;
+          auto split = [](const std::string &s, char sep) {
+            std::vector<std::string> out; size_t a = 0;
+            while (a <= s.size()) { size_t b = s.find(sep, a); if (b == std::string::npos) b = s.size(); out.push_back(s.substr(a, b - a)); a = b + 1; }
+            return out;
+          };
+          auto f1 = [](float v) { std::string t = str_sprintf("%.1f", v); for (auto &c : t) if (c == '.') c = ','; return t; };
+          auto days = split(txt(id(ha_energy_days).state), ';');
+          float h[7], g[7], bt[7];
+          std::string nm[7], dt[7];
+          int n = 0, nh = 0;
+          float sh = 0;
+          for (int i = 0; i < (int) days.size() && n < 7; i++) {
+            auto f = split(days[i], ':');
+            if (f.size() < 3) continue;
+            nm[n] = f[0];
+            h[n] = f[1].empty() ? NAN : atof(f[1].c_str());
+            g[n] = f[2].empty() ? NAN : atof(f[2].c_str());
+            bt[n] = (f.size() < 4 || f[3].empty()) ? NAN : atof(f[3].c_str());
+            dt[n] = f.size() >= 5 ? f[4] : std::string("");          // «07.11»
+            const float t = std::isnan(h[n]) ? (std::isnan(g[n]) ? 0 : g[n]) + (std::isnan(bt[n]) ? 0 : bt[n]) : h[n];
+            if (t > 0) { sh += t; nh++; }
+            n++;
+          }
+          int sel = id(stats_sel);
+          if (sel < 0 || sel >= n) sel = n - 1;
+          id(stats_sel_today) = (sel == n - 1);
+          for (int i = 0; i < 7; i++) {
+            if (i >= n) { pui::txt(pui::T_ST_D0 + i, ""); pui::txt(pui::T_ST_V0 + i, ""); continue; }
+            const int dd = dt[i].size() >= 2 ? atoi(dt[i].substr(0, 2).c_str()) : 0;
+            pui::txt(pui::T_ST_D0 + i, dd > 0 ? nm[i] + " " + str_sprintf("%d", dd) : nm[i]);
+            const float t = std::isnan(h[i]) ? (std::isnan(g[i]) ? 0 : g[i]) + (std::isnan(bt[i]) ? 0 : bt[i]) : fmaxf(h[i], (std::isnan(g[i]) ? 0 : g[i]) + (std::isnan(bt[i]) ? 0 : bt[i]));
+            pui::txt(pui::T_ST_V0 + i, f1(t));
+            const uint32_t c = i == sel ? 0xE8EEF2 : 0xB4C0CA;
+            pui::col(pui::T_ST_D0 + i, c);
+            pui::col(pui::T_ST_V0 + i, c);
+          }
+          pui::bars(n, h, g, bt);
+          pui::stats_sel(sel < 0 ? 0 : sel);
+          if (n == 0) {
+            pui::txt(pui::T_ST_SUM, "Даних про споживання ще немає.");
+            pui::txt(pui::T_ST_CAP, ""); pui::txt(pui::T_ST_TOT, ""); pui::txt(pui::T_ST_G, ""); pui::txt(pui::T_ST_B, "");
+            pui::txt(pui::T_ST_NOW, "");
+            return;
+          }
+          const float avg = nh ? sh / nh : 0;
+          // 18.11: коротше (праворуч тепер «Графіки ›»): «7 днів: 84,2 кВт·год · за добу 12,0»
+          pui::txt(pui::T_ST_SUM, str_sprintf("%d", n) + (n == 1 ? " день: " : (n < 5 ? " дні: " : " днів: ")) + f1(sh) +
+                                  " кВт·год · за добу " + f1(avg));
+          // картка дня
+          const float gs = std::isnan(g[sel]) ? 0 : g[sel], bs = std::isnan(bt[sel]) ? 0 : bt[sel];
+          const float tot = std::isnan(h[sel]) ? gs + bs : fmaxf(h[sel], gs + bs);
+          const std::string cap = sel == n - 1 ? std::string("Сьогодні") : (sel == n - 2 ? std::string("Вчора") : nm[sel]);
+          pui::txt(pui::T_ST_CAP, dt[sel].empty() ? cap : cap + ", " + dt[sel]);
+          pui::txt(pui::T_ST_TOT, f1(tot) + " кВт·год");
+          const int pg = gs + bs > 0 ? (int) lroundf(gs * 100 / (gs + bs)) : -1;
+          pui::txt(pui::T_ST_G, pg < 0 ? std::string("—") : f1(gs) + " · " + str_sprintf("%d", pg) + "%");
+          pui::txt(pui::T_ST_B, pg < 0 ? std::string("—") : f1(bs) + " · " + str_sprintf("%d", 100 - pg) + "%");
+          if (sel != n - 1 && avg > 0) {
+            const int d = (int) lroundf((tot - avg) * 100 / avg);
+            pui::txt(pui::T_ST_NOW, "на " + str_sprintf("%d", d < 0 ? -d : d) + " % " + (d < 0 ? "менше" : "більше") + " за середнє (" + f1(avg) + ")");
+          }
+          id(draw_stats_now).execute();
+  - id: draw_stats_now
+    then:
+      - lambda: |-
+          using namespace panel;
+          if (!id(stats_sel_today)) return;   // картка не сьогоднішнього дня — там порівняння із середнім
+          const bool known = id(ha_grid).has_state(), grid = known && id(ha_grid).state;
+          const float hw = grid ? id(ha_house).state : id(ha_load).state;
+          std::string t = std::isnan(hw) ? std::string("зараз — невідомо") : "зараз " + fmt_w(hw);
+          if (known) t += grid ? " · від мережі" : " · від батареї";
+          pui::txt(pui::T_ST_NOW, t);
+
+  - id: go_page
+    parameters:
+      idx: int
+    then:
+      - lambda: |-
+          // «Налаштування» — меню з ПОТУЖНОГО РАДІО (власник 04.11: «в радио работа с меню была отработана, возьми
+          // оттуда код работы»): екран на цей час веде меню
+          if (idx == 4) { m2menu::open(); return; }
+          // 18.11 (Т170, крок 3): «Графіки» — задача карти дочитує записи (на сторінці — щохвилини, sd.yaml)
+          if (idx == pui::PG_LOG) id(sdcard)->bb_graph_request();
+          if (idx == pui::page()) return;
+          if (pui::page() == 9) id(saver_prev) = -1;   // із заставки — куди натиснули, а не назад
+          // вікно прогнозу — лише над сторінкою «Дім»: зі зміною сторінки зникає
+          if (pui::flag(pui::F_FCBOX)) { id(fc_open).stop(); pui::flag(pui::F_FCBOX, false); }
+          pui::go(idx);
+
+  # «Озвучувати сповіщення» з меню → перемикач HA
+  - id: notify_voice_set
+    parameters:
+      enable: bool
+    then:
+      - if:
+          condition:
+            lambda: return enable;
+          then:
+            - homeassistant.action:
+                action: input_boolean.turn_on
+                data:
+                  entity_id: input_boolean.notify_voice_panel
+          else:
+            - homeassistant.action:
+                action: input_boolean.turn_off
+                data:
+                  entity_id: input_boolean.notify_voice_panel
+  # «Показувати вікном» з меню → перемикач HA (Т136): вікно-таблиця сповіщення на панелі
+  - id: notify_window_set
+    parameters:
+      enable: bool
+    then:
+      - if:
+          condition:
+            lambda: return enable;
+          then:
+            - homeassistant.action:
+                action: input_boolean.turn_on
+                data:
+                  entity_id: input_boolean.notify_panel_window
+          else:
+            - homeassistant.action:
+                action: input_boolean.turn_off
+                data:
+                  entity_id: input_boolean.notify_panel_window
+  # «Повторити» у вікні сповіщення → HA каже останнє ще раз (вікно лишається ще 30 с)
+  - id: msg_repeat_go
+    mode: restart
+    then:
+      - if:
+          condition:
+            api.connected:
+          then:
+            - homeassistant.action:
+                action: script.turn_on
+                data:
+                  entity_id: script.panel_repeat
+            - script.execute:
+                id: msg_show
+                title: !lambda return pui::msg_title_str();
+                message: !lambda return pui::msg_text_str();
+          else:
+            - lambda: pui::msg_text("Home Assistant не на зв’язку — повторити нічим");
+  # Вікно повідомлення з HA: спливає, через 30 с ховається само
+  - id: msg_show
+    mode: restart
+    parameters:
+      title: string
+      message: string
+    then:
+      - lambda: |-
+          // відкрите меню не закривається (власник 05.11): заголовок — рядком унизу меню, вікно — коли меню закриють
+          m2menu::toast(title.c_str());
+          pui::msg(title, message);
+      - light.turn_on:
+          id: backlight
+          brightness: 100%
+          transition_length: 300ms
+      # 15.11 (власник: «после оповещения окно с таблицей долго не уходит»): не 30 с, а поки панель проговорює
+      # сповіщення, і ще стільки, скільки вибрано («Вікно після голосу», типово 10 с); без голосу — не менше 10 с.
+      # Голос починається за 1–3 с після вікна (HA спершу синтезує) — до 4 с чекаємо його початку, потім кінця (≤ 45 с).
+      # 15.11 о 20:0x власник: «показывается после завершения голоса 4 секунды» замість обіцяних 6 — «оголошення» в
+      # плеєрі закінчується раніше, ніж звук із буфера динаміка (~1,5 с), тож до відліку — ще 1,5 с
+      - wait_until:
+          condition:
+            media_player.is_announcing: panel_media
+          timeout: 4s
+      - if:
+          condition:
+            media_player.is_announcing: panel_media
+          then:
+            - wait_until:
+                condition:
+                  not:
+                    media_player.is_announcing: panel_media
+                timeout: 45s
+            - delay: !lambda |-
+                static const uint32_t s[] = {5, 10, 15, 20, 30};
+                auto i = id(set_msg_after).active_index();
+                return 1500 + 1000 * s[i.has_value() && i.value() < 5 ? i.value() : 1];
+          else:
+            - delay: !lambda |-
+                static const uint32_t s[] = {5, 10, 15, 20, 30};
+                auto i = id(set_msg_after).active_index();
+                return 1000 * std::max<uint32_t>(s[i.has_value() && i.value() < 5 ? i.value() : 1], 10) - 4000;
+      - lambda: pui::msg_hide();
+  # Т167 (17.11, власник: «при голосовом оповещении открывается окно с текстои оповещения. Нужно, чтобы при закрытии
+  # этого окна во время оповещения, голос замолкал»): OK у вікні повідомлення — вікно геть, і якщо зараз звучить
+  # оголошення (сповіщення HA — media_player.play_media з announce, дзвінок таймера, тест звуку) — замовкнути, як «стоп»
+  # і «тишина»: спершу ann_stop_ms (сторож не вважає обрив збоєм і не просить HA повторити; обробник «стоп» не вимикає
+  # радіо), тоді стоп лише конвеєра оголошень. Не глушиться: радіо (іде тим самим конвеєром; radio_live — грає саме воно,
+  # сторож поверне його після оголошення) і відповідь помічника (фаза 3 — у неї своє вікно з хрестиком, talk_close).
+  - id: msg_close
+    then:
+      - lambda: |-
+          pui::msg_hide();
+          id(msg_show).stop();
+          id(info_hide).stop();
+      - if:
+          condition:
+            media_player.is_announcing: panel_media
+          then:
+            - if:
+                condition:
+                  lambda: 'return id(va_phase) != 3 && !id(radio_live);'
+                then:
+                  - logger.log: {level: INFO, tag: voice, format: "вікно повідомлення закрито під час оголошення — замовкаю"}
+                  - lambda: id(ann_stop_ms) = millis() | 1;
+                  - media_player.stop:
+                      id: panel_media
+                      announcement: true
+                else:
+                  - logger.log: {level: INFO, tag: voice, format: "вікно повідомлення закрито; звучить %s — не глушу", args: ["id(radio_live) ? \"радіо\" : \"відповідь помічника\""]}
+
+  # Світлодіод (власник 08.11 19:45: «добавь световое оповещение событий и действий светодиодом»). Пріоритет: голос
+  # (дія) → спалах події чи дії → оголошення грає → тривога → немає світла → HA не на зв'язку → нове сповіщення.
+  # Кольори: червоний — тривога, аварія, помилка; помаранчевий — немає світла, попередження; зелений — відбій, світло є,
+  # виконано; жовтий — сповіщення, таймер; блакитний — голос; бузковий — немає зв'язку з HA. Візерунок — ефект «Pattern».
+  # Вимикачі: «Світлодіод», «Яскравість», «Події», «Дії», «Нове сповіщення», «Уночі» (меню «Світлодіод» і HA).
+  - id: update_led
+    mode: restart
+    then:
+      - lambda: |-
+          struct Col { float r, g, b; };
+          static const Col RED{1.0f, 0.0f, 0.0f}, GREEN{0.0f, 1.0f, 0.12f}, ORANGE{1.0f, 0.38f, 0.0f}, YELLOW{1.0f, 0.72f, 0.0f},
+                           BLUE{0.0f, 0.45f, 1.0f}, CYAN{0.0f, 0.85f, 1.0f}, WARM{1.0f, 0.55f, 0.2f}, VIOLET{0.65f, 0.0f, 1.0f},
+                           AQUA{0.0f, 1.0f, 0.65f};
+          struct K { Col c; int pat; bool act; bool alarm; };   // колір, візерунок, «дія» (інакше «подія»), видно і в «лише тривога»
+          static const K KS[] = {
+              {YELLOW, 0, false, false},  // 0 —
+              {RED, 3, false, true},      // 1 тривога
+              {GREEN, 3, false, true},    // 2 відбій
+              {ORANGE, 3, false, false},  // 3 світло зникло
+              {GREEN, 3, false, false},   // 4 світло з'явилося
+              {ORANGE, 4, false, false},  // 5 попередження
+              {RED, 4, false, false},     // 6 аварія, помилка
+              {GREEN, 0, false, false},   // 7 знову на зв'язку
+              {AQUA, 3, false, false},    // 8 завершено (прання)
+              {YELLOW, 3, false, false},  // 9 інше сповіщення
+              {YELLOW, 3, false, false},  // 10 таймер
+              {GREEN, 0, true, false},    // 11 голос: виконано
+              {RED, 4, true, false},      // 12 голос: помилка
+              {GREEN, 0, true, false},    // 13 кнопка панелі
+          };
+          const uint32_t now = millis();
+          const int ph = id(va_phase);
+          // кінець розмови з помічником: без помилки — короткий зелений, помилка — подвійне червоне
+          static int prev_ph = 0;
+          if (ph != prev_ph) {
+            if (ph == 4) { id(led_flash_kind) = 12; id(led_flash_until) = (now + 2500) | 1; }
+            else if (prev_ph == 3 && (ph == 0 || ph == 5)) { id(led_flash_kind) = 11; id(led_flash_until) = (now + 900) | 1; }
+            if (ph >= 1 && ph <= 3) id(led_unread) = 0;   // з помічником говорять — нове сповіщення побачено
+            prev_ph = ph;
+          }
+          if (id(led_unread) != 0 && now - id(led_unread_ms) > 6u * 3600u * 1000u) id(led_unread) = 0;   // не довше 6 год
+          const bool flash = id(led_flash_until) != 0 && (int32_t) (id(led_flash_until) - now) > 0;
+          if (!flash) id(led_flash_until) = 0;
+          const int fk = std::max(0, std::min(13, id(led_flash_kind)));
+          // години нічного режиму («Екран» → «Ніч»): 0 як удень, 1 тьмяно, 2 лише тривога, 3 вимкнено
+          static const uint8_t from_h[] = {20, 21, 22, 23, 0};
+          static const uint8_t to_h[] = {5, 6, 7, 8, 9};
+          auto ix = [](select::Select *sel, size_t def) { auto i = sel->active_index(); return i.has_value() ? i.value() : def; };
+          int nm = 0;
+          auto t = id(ha_time).now();
+          if (id(set_night).state && t.is_valid()) {
+            const int f = from_h[ix(id(set_night_from), 3)], u = to_h[ix(id(set_night_to), 2)], h = t.hour;
+            if (f > u ? (h >= f || h < u) : (h >= f && h < u)) nm = (int) ix(id(set_led_night), 1);
+          }
+          const bool ev = id(set_led_ev).state, act = id(set_led_act).state;
+          const bool alarm = id(ha_alarm).has_state() && id(ha_alarm).state;
+          const bool nogrid = id(ha_grid).has_state() && !id(ha_grid).state;
+          const bool annc = id(panel_media).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING && (ph == 0 || ph >= 5) &&
+                            !id(radio_live);   // Т105: радіо — не оголошення, світлодіод ним не блимає
+          Col c = YELLOW;
+          int pat = -1;
+          float br = 1.0f;
+          bool alarm_kind = false;
+          if (act && ph >= 1 && ph <= 3) { c = ph == 3 ? CYAN : BLUE; pat = ph == 2 ? 2 : 0; br = 0.85f; alarm_kind = true; }
+          else if (flash && fk > 0 && (KS[fk].act ? act : ev)) { c = KS[fk].c; pat = KS[fk].pat; alarm_kind = KS[fk].alarm; }
+          else if (ev && annc) { c = alarm ? RED : WARM; pat = 1; alarm_kind = alarm; }
+          else if (ev && alarm) { c = RED; pat = 2; br = 0.9f; alarm_kind = true; }
+          else if (ev && nogrid) { c = ORANGE; pat = 1; br = 0.6f; }
+          else if (ev && ph == 6) { c = VIOLET; pat = 5; br = 0.6f; }
+          else if (id(set_led_unread).state && id(led_unread) > 0 && id(led_unread) < 14) { c = KS[id(led_unread)].c; pat = 5; br = 0.8f; }
+          if (nm == 3 || (nm == 2 && !alarm_kind)) pat = -1;
+          if (nm == 1) br *= 0.25f;
+          br *= id(set_led_level).state / 100.0f;
+          if (!id(set_led).state) pat = -1;
+          // те саме вже світить — нічого не слати
+          const uint32_t sig = pat < 0 ? 0u : (1u + (uint32_t) pat * 7919u + (uint32_t) (c.r * 255.0f) * 131u + (uint32_t) (c.g * 255.0f) * 31u +
+                                                (uint32_t) (c.b * 255.0f) * 7u + (uint32_t) (br * 1000.0f) * 104729u);
+          if (sig == id(led_sig)) return;
+          id(led_sig) = sig;
+          auto *led = id(rgb_led);
+          if (pat < 0) {
+            auto call = led->turn_off();
+            call.set_transition_length(500);
+            call.perform();
+            return;
+          }
+          id(led_pat) = pat;
+          id(led_r) = c.r;
+          id(led_g) = c.g;
+          id(led_b) = c.b;
+          id(led_br) = br;
+          auto call = led->turn_on();
+          call.set_rgb(c.r, c.g, c.b);
+          call.set_brightness(std::max(0.004f, br));
+          call.set_effect("Pattern");
+          call.perform();
+
+  - id: draw_status
+    mode: restart
+    then:
+      - lambda: |-
+          auto t = id(ha_time).now();
+          if (t.is_valid()) {
+            pui::txt(pui::T_CLOCK, t.strftime("%H:%M"));
+            static const char *const days[] = {"нд", "пн", "вт", "ср", "чт", "пт", "сб"};
+            pui::txt(pui::T_DATE, str_sprintf("%s, %02d.%02d", days[t.day_of_week - 1], t.day_of_month, t.month));
+          }
+          id(draw_saver).execute();
+          // рядок стану не наповзає (власник 07.11): тісно — pui ховає спершу дату, потім температуру кімнати
+          bool alarm = id(ha_alarm).has_state() && id(ha_alarm).state;
+          pui::hide(pui::T_IC_ALARM, !alarm);
+          pui::pulse(pui::T_IC_ALARM, alarm);
+          if (id(ha_grid).has_state()) {
+            bool g = id(ha_grid).state;
+            pui::hide(pui::T_IC_GRID, false);
+            pui::txt(pui::T_IC_GRID, g ? "\U000F0241" : "\U000F0243");
+            pui::col(pui::T_IC_GRID, g ? ${c_text} : ${c_orange});
+            pui::pulse(pui::T_IC_GRID, !g && id(set_anim).state);
+            static int sb_last_grid = -1;
+            if (sb_last_grid != -1 && (int) g != sb_last_grid && id(set_anim).state) pui::bounce(pui::T_IC_GRID);
+            sb_last_grid = (int) g;
+          } else {
+            pui::hide(pui::T_IC_GRID, true);
+          }
+          bool net = network::is_connected();
+          // 16.11 (Т156, власник: «добавить в значек подключения сети индикацию уровня сигнала»): поділки сигналу —
+          // MDI wifi-strength-1…4 за RSSI (пороги, як у шапці меню: −55/−65/−75 дБм; на межі — 3 дБ запасу, щоб значок
+          // не мигав); найслабший — помаранчевий
+          static int8_t wlv = 0;
+          int lv = 0;
+          if (net && wifi::global_wifi_component != nullptr) {
+            const int rs = wifi::global_wifi_component->wifi_rssi();
+            auto lvl = [](int r, int h) { return r > -55 + h ? 4 : r > -65 + h ? 3 : r > -75 + h ? 2 : 1; };
+            lv = rs == 0 ? (wlv ? wlv : 4) : lvl(rs, 0);
+            if (wlv && lv != wlv && rs != 0) {   // перехід лише з запасом 3 дБ
+              const int up = lvl(rs, 3), dn = lvl(rs, -3);
+              lv = lv > wlv ? (up > wlv ? up : wlv) : (dn < wlv ? dn : wlv);
+            }
+          }
+          wlv = (int8_t) lv;
+          static const char *const WIC[5] = {"\U000F05AA", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928"};
+          pui::txt(pui::T_IC_WIFI, net ? WIC[lv ? lv : 4] : WIC[0]);
+          pui::col(pui::T_IC_WIFI, !net ? ${c_red} : (lv == 1 ? ${c_orange} : ${c_text}));
+          pui::pulse(pui::T_IC_WIFI, !net);
+
+  - id: draw_energy
+    mode: restart
+    then:
+      - lambda: |-
+          using namespace panel;
+          // модель екрана оновлюється завжди (малює її лише видима сторінка; кільце лічить з нуля при вході)
+          pui::soc(id(ha_soc).state);
+          bool known = id(ha_grid).has_state();
+          bool grid = known && id(ha_grid).state;
+          float gv = id(ha_gridv).state, house = id(ha_house).state, load = id(ha_load).state, bp = id(ha_bp).state, rt = id(ha_rt).state;
+          // мережа
+          pui::txt(pui::T_IC_GRID_N, (grid || !known) ? "\U000F0D3E" : "\U000F19DD");
+          pui::col(pui::T_IC_GRID_N, !known ? ${c_dim} : (grid ? ${c_green} : ${c_red}));
+          pui::pulse(pui::T_IC_GRID_N, known && !grid, 80, 650);
+          // 14.11: під значком мережі — скільки квартира бере з мережі (Вт / кВт); напруга — у рядку інвертора нижче
+          const float gin = id(ha_grid_in).state;
+          std::string g = !known ? "—" : (grid ? (!std::isnan(gin) ? fmt_w(gin) : (std::isnan(gv) ? "є" : str_sprintf("%.0f В", gv))) : "немає");
+          pui::txt(pui::T_LB_GRID, g);
+          pui::col(pui::T_LB_GRID, !known ? ${c_dim} : (grid ? ${c_green} : ${c_red}));
+          // дім: з мережею — лічильник автомата, без мережі — вихід інвертора
+          float hw = grid ? house : load;
+          pui::txt(pui::T_LB_HOUSE, std::isnan(hw) ? std::string("—") : fmt_w(hw));
+          // батарея: значок за зарядом, заряд/розряд/очікує
+          float soc = id(ha_soc).state;
+          int dir = std::isnan(bp) ? 0 : (bp > 20 ? 1 : (bp < -20 ? -1 : 0));
+          static const char *const bl[] = {"\U000F008E", "\U000F007A", "\U000F007B", "\U000F007C", "\U000F007D", "\U000F007E",
+                                           "\U000F007F", "\U000F0080", "\U000F0081", "\U000F0082", "\U000F0079"};
+          int li = std::isnan(soc) ? 0 : std::max(0, std::min(10, (int) lroundf(soc / 10.0f)));
+          pui::txt(pui::T_IC_BATT_N, dir > 0 ? "\U000F0084" : bl[li]);
+          pui::col(pui::T_IC_BATT_N, dir > 0 ? ${c_green} : (dir < 0 ? ${c_orange} : ${c_text}));
+          // 13.11 (Т117): BMS не на зв'язку — потужність батареї з HA не виміряна, а оцінена (за навантаженням, ±10 Вт):
+          // перед числом «≈». Панель сама знає, чи чує BMS, — вона і є міст до неї.
+          const bool bp_est = !(id(b1_online).has_state() && id(b1_online).state);
+          pui::txt(pui::T_LB_BATT_N, std::isnan(bp) ? std::string("—") : (dir == 0 ? std::string("очікує") : (dir > 0 ? "заряд " : "віддає ") + std::string(bp_est ? "≈" : "") + fmt_w(fabsf(bp))));
+          pui::charge(id(set_anim).state ? dir : 0, soc, bp);   // відблиск біжить по кільцю, поки є струм
+          // подія «мережа зникла / з'явилась» — підстрибування значка (Б76)
+          static int last_grid = -2;
+          const int gnow = known ? (grid ? 1 : 0) : -1;
+          if (last_grid != -2 && gnow != last_grid && id(set_anim).state) pui::bounce(pui::T_IC_GRID_N);
+          last_grid = gnow;
+          // потоки: мережа→дім (синій), мережа→батарея (зелений), батарея→дім (помаранчевий); швидкість — за потужністю
+          pui::lane(0, grid && !std::isnan(house) && house > 15, house, ${c_blue});
+          pui::lane(1, dir > 0, bp, ${c_green});
+          pui::lane(2, dir < 0, bp, ${c_orange});
+          std::string m = txt(id(ha_mode).state);
+          // 13.11 (власник: «написано что инвертор отдает 137 ват а дом потребляет 43 — это абсурд»): число було хибне
+          // (без BMS — датчик інвертора, виправлено в HA), але й правильні «віддає 80 Вт» і «дім 45 Вт» не сходяться без
+          // пояснення: решту бере сам інвертор. Від батареї рядок режиму каже це прямо: «інвертор сам бере 35 Вт»
+          // (віддає − дім; режим і так видно з «мережа: немає» та «віддає»). Поза межами 5…500 Вт — як раніше.
+          const float own = (std::isnan(bp) || std::isnan(load)) ? NAN : -bp - load;
+          const bool show_own = m == "Off-Grid" && dir < 0 && own >= 5.0f && own <= 500.0f;
+          pui::txt(pui::T_LB_MODE, m == "Mains" ? (grid && !std::isnan(gv) && !std::isnan(gin) ? str_sprintf("інвертор: мережа %.0f В", gv)
+                                                                                         : std::string("інвертор: від мережі"))
+                                                : (m == "Off-Grid" ? (show_own ? "інвертор сам бере " + fmt_w(own) : std::string("інвертор: від батареї"))
+                                                                   : (m.empty() ? std::string("") : "інвертор: " + m)));
+          // під дугою: без мережі — скільки лишилось і о котрій відключиться
+          bool show_rt = known && !grid && !std::isnan(rt);
+          pui::txt(pui::T_SOC_SUB, show_rt ? fmt_dur(rt) : std::string("заряд"));
+          pui::col(pui::T_SOC_SUB, show_rt ? (rt < 1.0f ? ${c_red} : ${c_yellow}) : ${c_dim});
+          pui::txt(pui::T_SOC_SUB2, show_rt ? "залишилось" : "");   // «до відключення» ширше за кільце — заходило на дугу
+          pui::pulse(pui::T_SOC_SUB, show_rt && rt < 1.0f, 90, 600);
+          std::string cut = txt(id(ha_cut).state);
+          // «2 д 8 год / до відключення / о 11:45, пт» — «відключиться о 11:45, пт» у 150 точок не влазило («о 11:4…»)
+          if (show_rt) pui::txt(pui::T_LBL_BATT, cut);
+          else {
+            // стан батареї з HA — коротко й одним рядком («Підтримка заряду від мережі» не влазила й ішла під кнопки)
+            std::string bs = txt(id(ha_bstate).state);
+            if (bs == "Підтримка заряду від мережі") bs = "підтримка заряду";
+            else if (bs == "Заряджається") bs = "заряджається";
+            else if (bs == "Розряджається") bs = "розряджається";
+            else if (bs == "Очікування") bs = "очікування";
+            pui::txt(pui::T_LBL_BATT, bs);
+          }
+          pui::col(pui::T_LBL_BATT, show_rt ? ${c_yellow} : ${c_dim});
+
+  - id: draw_bms
+    mode: restart
+    then:
+      - lambda: |-
+          using namespace panel;
+          auto on = [](binary_sensor::BinarySensor *b) { return b->has_state() && b->state; };
+          bool online = on(id(b1_online)) && !std::isnan(id(b1_v)->state);
+          pui::flag(pui::F_BMS_OFF, !online);
+          float soc = id(b1_soc)->state, v = id(b1_v)->state, i = id(b1_i)->state, p = id(b1_p)->state;
+          pui::num(pui::N_BM_SOC, soc, 0, "%");   // Р4: цифри перелічуються плавно
+          bool chg = on(id(b1_chg)) && i > 0.5f, dis = on(id(b1_dis)) && i < -0.5f;
+          float rssi = id(b1_rssi)->state;
+          bool sc = id(b1_sw_chg)->state, sd = id(b1_sw_dis)->state;
+          // стан: вимкнені ключі BMS важливіші за «заряджається» — помаранчевим (подробиці — на другому екрані)
+          if (online && (!sc || !sd)) {
+            pui::txt(pui::T_BM_STATE, !sc && !sd ? "усе вимкнено" : (!sc ? "заряд вимкнено" : "розряд вимкнено"));
+            pui::col(pui::T_BM_STATE, ${c_orange});
+          } else {
+            pui::txt(pui::T_BM_STATE, !online ? "" : (chg ? "заряджається" : (dis ? "віддає енергію" : "очікує")));
+            pui::col(pui::T_BM_STATE, chg ? ${c_green} : (dis ? ${c_orange} : ${c_dim}));
+          }
+          pui::num(pui::N_BM_V, v, 2, " В");
+          pui::num(pui::N_BM_I, i, 1, " А", true);
+          pui::txt(pui::T_BM_P, std::isnan(p) ? std::string("—") : fmt_w(p));
+          float t1 = id(b1_t1)->state, t2 = id(b1_t2)->state, tm = id(b1_tm)->state;
+          pui::txt(pui::T_BM_T, std::isnan(t1) ? std::string("—") : (std::isnan(t2) ? str_sprintf("%.0f°", t1) : str_sprintf("%.0f° · %.0f°", t1, t2)));
+          pui::txt(pui::T_BM_TM, std::isnan(tm) ? std::string("—") : str_sprintf("%.0f°", tm));
+          float cap = id(b1_cap)->state, cyc = id(b1_cyc)->state;
+          pui::txt(pui::T_BM_C, std::isnan(cap) ? std::string("—") : str_sprintf("%.0f А·год", cap));
+          pui::txt(pui::T_BM_CYC, std::isnan(cyc) ? std::string("—") : str_sprintf("%.0f", cyc));
+          pui::txt(pui::T_BM_BT, !online ? std::string("—") : (std::isnan(rssi) ? std::string("на зв’язку") : str_sprintf("%.0f дБм", rssi)));
+          pui::txt(pui::T_BM_SW, !online ? "—" : (sc && sd ? "увімкнені" : (!sc && !sd ? "обидва вимкнено" : (!sc ? "заряд вимкнено" : "розряд вимкнено"))));
+          pui::col(pui::T_BM_SW, (sc && sd) || !online ? ${c_text} : ${c_orange});
+          // комірки
+          float lo = id(b1_min)->state, hi = id(b1_max)->state, dl = id(b1_delta)->state;
+          pui::txt(pui::T_BC_DL, std::isnan(dl) ? std::string("") : str_sprintf("Δ %.0f мВ", dl * 1000));
+          sensor::Sensor *c[6] = {id(b1_c1), id(b1_c2), id(b1_c3), id(b1_c4), id(b1_c5), id(b1_c6)};
+          for (int j = 0; j < 6; j++) {
+            float cv = c[j]->state;
+            int pv = std::isnan(cv) ? 0 : (int) ((cv - 3.0f) / 1.2f * 100.0f);  // 3,0…4,2 В
+            const int pc = std::max(0, std::min(100, pv));
+            uint32_t col = ${c_blue};
+            if (!std::isnan(cv) && !std::isnan(lo) && !std::isnan(hi) && hi - lo > 0.010f) {
+              if (cv >= hi - 0.0005f) col = ${c_yellow};
+              if (cv <= lo + 0.0005f) col = 0x5DADE2;
+            }
+            pui::cell(j, (float) pc, col);   // стовпчик сам доходить до нового значення за 0,6 с
+            pui::txt(pui::T_BC_V1 + j, std::isnan(cv) ? std::string("—") : num2(cv));
+          }
+          bool bal = on(id(b1_bal));
+          float bc = id(b1_balc)->state;
+          pui::txt(pui::T_BM_BAL, !bal ? std::string("немає") : (std::isnan(bc) ? std::string("іде") : num1(fabsf(bc)) + " А"));
+          pui::col(pui::T_BM_BAL, bal ? ${c_blue} : ${c_text});
+          pui::hide(pui::T_BC_BAL_IC, !bal);
+          pui::pulse(pui::T_BC_BAL_IC, bal && id(set_anim).state, 90, 700);
+
+  # Пробні дані для перевірки розмітки (консоль USB «demo N»): лише внутрішні копії даних HA на панелі, у HA нічого
+  # не йде; справжні дані з HA перезапишуть їх із першим оновленням. 1 — мережа є, заряд; 2 — мережі немає, розряд;
+  # 3 — тривога й мережі немає; 4 — без мережі, запас понад добу
+  - id: demo
+    parameters:
+      n: int
+    then:
+      - lambda: |-
+          bool grid = n == 1;
+          id(ha_grid)->publish_state(grid);
+          id(ha_alarm)->publish_state(n == 3);
+          id(ha_soc)->publish_state(grid ? 72.0f : 58.0f);
+          id(ha_bp)->publish_state(grid ? 1580.0f : -640.0f);
+          id(ha_house)->publish_state(grid ? 420.0f : NAN);
+          id(ha_load)->publish_state(grid ? 0.0f : 610.0f);
+          id(ha_rt)->publish_state(grid ? NAN : (n == 4 ? 30.5f : 9.6f));
+          id(ha_gridv)->publish_state(grid ? 221.0f : NAN);
+          id(ha_mode)->publish_state(grid ? "Mains" : "Off-Grid");
+          id(ha_bstate)->publish_state(grid ? "Заряджається від мережі" : "Розряджається");
+          id(ha_cut)->publish_state(grid ? "" : (n == 4 ? "о 01:05, чт" : "о 04:12, ср"));
+
+  # Вікно «день по годинах» (Б80): натиск на стовпець дня на сторінці «Прогноз»
+  - id: fcd_open
+    mode: restart
+    parameters:
+      day: int
+    then:
+      - lambda: |-
+          id(fcd_day) = day;
+          id(fcd_draw).execute();
+          id(go_page).execute(11);
+  - id: fcd_draw
+    mode: restart
+    then:
+      - lambda: |-
+          const int k = id(fcd_day);
+          if (k < 0 || k > 2) return;
+          text_sensor::TextSensor *src[] = {id(ha_fc_d0), id(ha_fc_d1), id(ha_fc_d2)};
+          const std::string data = src[k]->has_state() ? panel::txt(src[k]->state) : std::string("");
+          std::string title = k == 0 ? "Сьогодні — по годинах" : (k == 1 ? "Завтра — по годинах" : "Післязавтра — по годинах");
+          auto now = id(ha_time).now();
+          if (k > 0 && now.is_valid()) {
+            ESPTime t = ESPTime::from_epoch_local(now.timestamp + (time_t) k * 86400);
+            static const char *const dn[] = {"Неділя", "Понеділок", "Вівторок", "Середа", "Четвер", "П’ятниця", "Субота"};
+            title = str_sprintf("%s, %02d.%02d — по годинах", dn[t.day_of_week - 1], t.day_of_month, t.month);
+          }
+          pui::fcd(title, data);
+  # Вимикач «Анімації» (Б74): перемалювати все, де є циклічні анімації
+  - id: anim_apply
+    mode: restart
+    then:
+      - lambda: pui::flag(pui::F_ANIM, id(set_anim).state);
+      - script.execute: draw_home
+      - script.execute: draw_energy
+      - script.execute: draw_bms
+      - script.execute: draw_ctrl
+      - script.execute: draw_status
+      - script.execute: draw_timer
+      - script.execute: draw_saver
+      - script.execute: draw_fc
+  # Заставка при простої (Р4): годинник, дата, погода надворі й кімната великими; показується, коли екран пригасає
+  - id: draw_saver
+    mode: restart
+    then:
+      - lambda: |-
+          auto t = id(ha_time).now();
+          if (t.is_valid()) {
+            pui::txt(pui::T_SV_H, t.strftime("%H"));
+            pui::txt(pui::T_SV_M, t.strftime("%M"));
+            static const char *const days[] = {"неділя", "понеділок", "вівторок", "середа", "четвер", "п’ятниця", "субота"};
+            pui::txt(pui::T_SV_DATE, str_sprintf("%s, %02d.%02d.%04d", days[t.day_of_week - 1], t.day_of_month, t.month, t.year));
+          }
+          std::string w = id(ha_weather).state;
+          pui::scene(pui::SC_SAVER, w);   // сцена погоди (Б79): двокрапка блимає й сцена рухається — у pui
+          float tt = id(ha_wtemp).state;
+          pui::txt(pui::T_SV_WTEMP, std::isnan(tt) ? std::string("—") : str_sprintf("%.0f°", tt));
+          const char *nm = pui::wx_name(w);
+          pui::txt(pui::T_SV_WCOND, w.empty() ? "" : (*nm ? nm : w.c_str()));
+          float rt = id(ha_room_t).state, rh = id(ha_room_h).state;
+          pui::txt(pui::T_SV_ROOM, (id(ha_room_t).has_state() && !std::isnan(rt)) ? (str_sprintf("у кімнаті %.0f°", rt) + (std::isnan(rh) ? std::string("") : str_sprintf(" · вологість %.0f %%", rh))) : std::string(""));   // 14.11: «добавить слово» (влазить: 217 точок із 320)
+  - id: saver_show
+    mode: restart
+    then:
+      - lambda: |-
+          if (pui::page() == 9) return;
+          id(saver_prev) = pui::page();
+          id(draw_saver).execute();
+          pui::show_saver();   // плавна поява (0,4 с)
+          ESP_LOGI("saver", "заставка: показано (зі сторінки %d)", id(saver_prev));
+  - id: saver_hide
+    mode: restart
+    then:
+      - lambda: |-
+          int p = id(saver_prev) < 0 ? 2 : id(saver_prev);
+          id(saver_prev) = -1;
+          // 18.11: і «Споживання» (12), «Графіки» (13) — раніше з них дотик по заставці вів на «Дім»
+          if (p != 0 && p != 1 && p != 2 && p != 8 && p != 10 && p != 11 && p != 12 && p != 13) p = 2;
+          ESP_LOGI("saver", "заставка: дотик — назад на сторінку %d", p);
+          // простій скинути тут же: дотик до пригашеного екрана лише будить (на сторінку не йде), і bl_apply за
+          // секунду показав би заставку знову (12:35: консольне «page 2» одразу поверталось на заставку)
+          pui::activity();
+          id(go_page).execute(p);
+  # Температура й вологість у кімнаті (датчик годинника) — у рядку стану (якщо ввімкнено «Кімната в рядку стану»)
+  - id: draw_room
+    mode: restart
+    then:
+      - lambda: |-
+          float t = id(ha_room_t).state;
+          bool ok = id(ha_room_t).has_state() && !std::isnan(t);
+          if (ok) pui::txt(pui::T_SB_ROOM, str_sprintf("%.0f°", t));   // вологість — на заставці (T_SV_ROOM)
+          const bool show = ok && id(set_room_sb).state;
+          pui::hide(pui::T_SB_ROOM_IC, !show);
+          pui::hide(pui::T_SB_ROOM, !show);
+          id(draw_saver).execute();
+  # Таймер із HA: лишок у рядку стану; на нулі — дзвінок і вікно «Час вийшов» (голосом про це каже HA)
+  - id: draw_timer
+    mode: restart
+    then:
+      - lambda: |-
+          std::string st = id(ha_tmr_state).has_state() ? id(ha_tmr_state).state : "";
+          bool active = st == "active", paused = st == "paused";
+          int64_t left = 0, end = 0;
+          bool have_end = false;   // стан «active» і finishes_at приходять окремими повідомленнями: без часу закінчення — не судити
+          if (active || paused) {
+            end = panel_timer::iso_to_epoch(id(ha_tmr_end).has_state() ? id(ha_tmr_end).state : "");
+            auto now = id(ha_time).now();
+            have_end = end > 0 && now.is_valid();
+            if (!have_end && id(ha_tmr_end).has_state()) ESP_LOGW("timer", "час закінчення не розібрано: «%s» (годинник %s)", id(ha_tmr_end).state.c_str(), now.is_valid() ? "є" : "немає");
+            left = have_end ? end - (int64_t) now.timestamp : 0;
+            if (paused) left = -1;   // час закінчення на паузі не оновлюється — показати «пауза»
+          }
+          bool show = active || paused;
+          // поки йде таймер, рядок стану сам ховає дату, якщо тісно (pui) — інакше «⏱ 0:35» лягав на «сб, 07.11»
+          if (show) {
+            pui::txt(pui::T_SB_TMR, paused ? std::string("пауза") : (have_end ? panel_timer::fmt_left(left) : std::string("…")));
+            pui::col(pui::T_SB_TMR, active && left <= 10 ? ${c_red} : ${c_blue});
+            pui::pulse(pui::T_SB_TMR, active && have_end && left <= 10 && id(set_anim).state, 40, 450);
+            pui::hide(pui::T_SB_TMR_IC, false);
+            pui::hide(pui::T_SB_TMR, false);
+          } else {
+            pui::hide(pui::T_SB_TMR_IC, true);
+            pui::hide(pui::T_SB_TMR, true);
+          }
+          if (active && have_end && left > 0) { id(tmr_active) = true; id(tmr_end) = end; }
+          if (paused) id(tmr_end) = 0;   // на паузі час закінчення невідомий: скасування з паузи — без дзвінка
+          // лишок дійшов до нуля (або HA вже перевів таймер в idle на нулі) — один дзвінок і вікно (10:48: без have_end
+          // дзвонило на старті). 08.11: «отмени таймер» теж переводить у idle — і панель дзвонила «Час вийшов!»; тепер idle
+          // за 3 с і раніше до кінця — скасування: тихо сховати.
+          bool done = false;
+          if (id(tmr_active) && active && have_end && left <= 0) done = true;
+          else if (id(tmr_active) && !active && !paused) {
+            auto now = id(ha_time).now();
+            const int64_t rest = (id(tmr_end) > 0 && now.is_valid()) ? id(tmr_end) - (int64_t) now.timestamp : 999999;
+            if (rest <= 3) done = true;
+            else { id(tmr_active) = false; ESP_LOGI("timer", "таймер скасовано (лишалось %d с)", (int) rest); }
+          }
+          if (done) {
+            id(tmr_active) = false;
+            ESP_LOGI("timer", "таймер закінчився");
+            id(led_flash_kind) = 10; id(led_flash_until) = (millis() + 10000) | 1; id(update_led).execute();
+            { id(ann_local_ms) = millis() | 1; id(panel_media)->play_file(id(timer_chime_f), true, false); }
+            id(msg_show).execute("Таймер", "Час вийшов!");
+          }
+  # Сторінка «Дім»: повітряна тривога і погода
+  - id: draw_home
+    mode: restart
+    then:
+      - lambda: |-
+          bool alarm = id(ha_alarm).has_state() && id(ha_alarm).state;
+          pui::txt(pui::T_AL_ICON, alarm ? "\U000F078F" : "\U000F0565");
+          pui::col(pui::T_AL_ICON, alarm ? ${c_red} : ${c_green});
+          pui::txt(pui::T_AL_TITLE, !id(ha_alarm).has_state() ? "Тривога: —" : (alarm ? "ПОВІТРЯНА ТРИВОГА" : "Тривоги немає"));
+          pui::pulse(pui::T_AL_ICON, alarm, 90, 550);
+          pui::flag(pui::F_ALARM, alarm);   // картка тривоги «дихає» червоним
+          std::string w = id(ha_weather).state;
+          const char *nm = pui::wx_name(w);
+          pui::txt(pui::T_W_COND, w.empty() ? "—" : (*nm ? nm : w.c_str()));
+          // Б79: погода сценою — сонце, хмари, краплі, сніг, блискавка, вітер анімуються окремо й безперервно (pui)
+          pui::scene(pui::SC_HOME, w);
+          id(draw_saver).execute();
+          float tt = id(ha_wtemp).state, hu = id(ha_whum).state, wd = id(ha_wwind).state;
+          pui::txt(pui::T_W_TEMP, std::isnan(tt) ? std::string("—") : str_sprintf("%.0f°", tt));
+          std::string more;
+          if (!std::isnan(hu)) more += str_sprintf("вологість %.0f %%", hu);
+          if (!std::isnan(wd)) more += (more.empty() ? "" : " · ") + str_sprintf("вітер %.0f м/с", wd);
+          pui::txt(pui::T_W_MORE, more);
+
+  # Вікно прогнозу: заповнити, спливти, через 30 с сховатися само (дотик — сховатися одразу)
+  - id: fc_open
+    mode: restart
+    then:
+      - script.execute: draw_fc
+      - lambda: pui::flag(pui::F_FCBOX, true);
+      - delay: 30s
+      - lambda: pui::flag(pui::F_FCBOX, false);
+
+  - id: draw_fc
+    mode: restart
+    then:
+      - lambda: |-
+          using namespace panel;
+          auto split = [](const std::string &s, char sep) {
+            std::vector<std::string> out; size_t a = 0;
+            while (a <= s.size()) { size_t b = s.find(sep, a); if (b == std::string::npos) b = s.size(); out.push_back(s.substr(a, b - a)); a = b + 1; }
+            return out;
+          };
+          auto hrs = split(txt(id(ha_fc_hours).state), ';');
+          for (int i = 0; i < 6; i++) {
+            auto f = i < (int) hrs.size() ? split(hrs[i], '|') : std::vector<std::string>{};
+            bool ok = f.size() >= 3;
+            pui::txt(pui::T_FH_T0 + i, ok ? f[0] + ":00" : std::string(""));
+            pui::txt(pui::T_FH_I0 + i, ok ? pui::wx_icon(f[1]) : "");
+            pui::txt(pui::T_FH_V0 + i, ok ? f[2] + "°" : std::string(""));
+          }
+          auto days = split(txt(id(ha_fc_days).state), ';');
+          for (int j = 0; j < 4; j++) {
+            auto f = j < (int) days.size() ? split(days[j], '|') : std::vector<std::string>{};
+            bool ok = f.size() >= 5;
+            pui::txt(pui::T_FD_N0 + j, ok ? f[0] : std::string(j == 0 ? "немає даних" : ""));
+            pui::txt(pui::T_FD_I0 + j, ok ? pui::wx_icon(f[1]) : "");
+            pui::txt(pui::T_FD_T0 + j, ok ? f[2] + "° / " + f[3] + "°" : std::string(""));
+            std::string pr = ok ? f[4] : "";
+            if (ok && (pr == "0.0" || pr == "0")) pr = "сухо";
+            else if (ok) { for (auto &c : pr) if (c == '.') c = ','; pr += " мм"; }
+            pui::txt(pui::T_FD_P0 + j, pr);
+          }
+          // сторінка «Прогноз» (10): три дні великими значками + найближчі години рядком
+          for (int j = 0; j < 3; j++) {
+            auto f = j < (int) days.size() ? split(days[j], '|') : std::vector<std::string>{};
+            bool ok = f.size() >= 5;
+            pui::txt(pui::T_FP_N0 + j, ok ? f[0] : std::string(j == 0 ? "немає даних" : ""));
+            pui::scene(pui::SC_FP0 + j, ok ? f[1] : std::string(""));
+            pui::txt(pui::T_FP_T0 + j, ok ? f[2] + "°" : std::string(""));
+            pui::txt(pui::T_FP_L0 + j, ok ? "вночі " + f[3] + "°" : std::string(""));
+            std::string pr = ok ? f[4] : "";
+            if (ok && (pr == "0.0" || pr == "0")) pr = "без опадів";
+            else if (ok) { for (auto &c : pr) if (c == '.') c = ','; pr += " мм"; }
+            pui::txt(pui::T_FP_P0 + j, pr);
+          }
+          for (int i = 0; i < 6; i++) {
+            auto f = i < (int) hrs.size() ? split(hrs[i], '|') : std::vector<std::string>{};
+            bool ok = f.size() >= 3;
+            pui::txt(pui::T_FP_V0 + i, ok ? pui::wx_icon(f[1]) : "");   // значок — шрифтом значків, цифри — текстом нижче
+            pui::txt(pui::T_FP_H0 + i, ok ? f[0] + " · " + f[2] + "°" : std::string(""));   // «15 · 4°»: година без «:00» — інакше не влазить у 52 точки
+          }
+
+  - id: draw_ctrl
+    mode: restart
+    then:
+      - lambda: |-
+          const std::string &ls = id(ha_light_st).state;
+          bool known = ls == "on" || ls == "off";
+          bool on = ls == "on";
+          pui::flag(pui::F_LIGHT_ON, on);
+          pui::flag(pui::F_LIGHT_KNOWN, known);   // не на зв'язку — кнопка напівпрозора
+          pui::txt(pui::T_BTN_LIGHT_IC, on ? "\U000F0335" : "\U000F0336");
+          pui::pulse(pui::T_BTN_LIGHT_IC, on && id(set_anim).state, 110, 1300);   // Б76: сяйво, поки світло горить
+          float br = id(ha_light_br).state;
+          int pc = (on && !std::isnan(br)) ? (int) lroundf(br * 100.0f / 255.0f) : 0;
+          pui::light(pc);   // повзунок під пальцем pui не чіпає
+          pui::txt(pui::T_LB_LIGHT_BR, !known ? std::string("—") : (on ? str_sprintf("%d %%", pc) : std::string("0 %")));
+
+  # Дотик до значка → вікно з подробицями: 1 таймер, 2 кімната, 3 мережа, 4 дім
+  - id: info_show
+    parameters:
+      what: int
+    then:
+      - lambda: |-
+          using namespace panel;
+          // 15.11 (власник: «все всплывающие сообщения в виде таблиц сделай»): вікна подробиць — таблицею. Рядок
+          // «назва\tзначення» (pui малює дві колонки з лініями між рядками), рядок без табуляції — примітка сірим.
+          std::string title, text;
+          auto row = [&](const std::string &k, const std::string &v) { text += k + "\t" + v + "\n"; };
+          auto note = [&](const std::string &n) { text += n + "\n"; };
+          if (what == 1) {
+            title = "Таймер";
+            const std::string st = id(ha_tmr_state).has_state() ? id(ha_tmr_state).state : "";
+            int64_t end = panel_timer::iso_to_epoch(id(ha_tmr_end).has_state() ? id(ha_tmr_end).state : "");
+            auto now = id(ha_time).now();
+            if (st == "paused") row("Таймер", "на паузі");
+            else if (st == "active" && end > 0 && now.is_valid()) row("Лишилось", panel_timer::fmt_left(end - (int64_t) now.timestamp));
+            else row("Таймер", "не запущено");
+            note("голосом: «таймер на 5 хвилин», «скасуй таймер»");
+          } else if (what == 2) {
+            title = "У кімнаті";
+            const float t = id(ha_room_t).state, h = id(ha_room_h).state;
+            if (std::isnan(t)) row("Датчик", "не на зв’язку");
+            else {
+              row("Температура", str_sprintf("%.0f°", t));
+              if (!std::isnan(h)) row("Вологість", str_sprintf("%.0f %%", h));
+            }
+            note("датчик — у годиннику Informer");
+          } else if (what == 3) {
+            title = "Мережа";
+            const bool known = id(ha_grid).has_state(), grid = known && id(ha_grid).state;
+            const float gv = id(ha_gridv).state;
+            if (!known) row("Мережа", "стан невідомий");
+            else if (grid) {
+              row("Мережа", "є");
+              if (!std::isnan(gv)) row("Напруга", str_sprintf("%.0f В", gv));
+              const float gin = id(ha_grid_in).state;
+              if (!std::isnan(gin)) row("Квартира бере", fmt_w(gin));
+            } else {
+              row("Мережа", "немає");
+              row("Дім живиться", "від батареї");
+              const float rt = id(ha_rt).state;
+              if (!std::isnan(rt)) row("Заряду вистачить", fmt_dur(rt));
+            }
+            const std::string m = txt(id(ha_mode).state);
+            if (m == "Mains") row("Інвертор", "від мережі");
+            else if (m == "Off-Grid") row("Інвертор", "від батареї");
+            if (grid && !std::isnan(id(ha_grid_in).state)) note("«квартира бере» — дім разом із зарядом батареї");
+          } else if (what == 5) {
+            // 08.11: HA завис на 20+ хв, а панель показувала старі дані без жодного знаку
+            title = "Немає зв’язку з Home Assistant";
+            // ha_off_ms == 0 — зв'язку не було від запуску панелі
+            const uint32_t mins = (millis() - (id(ha_off_ms) != 0 ? id(ha_off_ms) : 1)) / 60000;
+            row("Зв’язку немає", mins == 0 ? std::string("щойно зник")
+                                           : str_sprintf("%u хв", (unsigned) mins) + (id(ha_off_ms) == 0 ? std::string(" (від запуску)") : std::string()));
+            row("Wi-Fi", network::is_connected() ? "є — не відповідає сервер HA" : "немає — панель шукає мережу");
+            note("дані можуть бути застарілі, голос і керування не працюють");
+          } else if (what == 6) {
+            // 15.11: акумулятор самої панелі (panel_battery.h — код ПОТУЖНОГО РАДІО)
+            title = "Акумулятор панелі";
+            const auto &s = panel_bat::st();
+            char v[16];
+            panel_bat::volts(v, sizeof v, s.mv);
+            row("Заряд", str_sprintf("%d %%", (int) s.pct));
+            row("Напруга", v);
+            row("Живлення", s.power ? (s.host ? "USB комп'ютера" : "зарядка") : "від акумулятора");
+            row("Стан", panel_bat::charged() ? "заряджено (значок USB)" : (panel_bat::charging() ? "заряджається"
+                                                                                      : (panel_bat::low(true) ? "сідає — під'єднайте зарядку" : "розряджається")));
+            // 15.11: сон при розряді (components/lowbat_guard)
+            row("Сон при розряді", lowbat_guard::enabled() ? "з 5 % до зарядки" : "вимкнено");   // 16.11: 5 %, зарядка будить сама
+            // без «→»: у шрифті вікон його немає (знімок 16:51 — стрілки зникали)
+            note("сховати значок — «Налаштування», розділ «Екран»");
+          } else {
+            title = "Дім";
+            const bool grid = id(ha_grid).has_state() && id(ha_grid).state;
+            const float hw = grid ? id(ha_house).state : id(ha_load).state;
+            row("Споживання", std::isnan(hw) ? std::string("невідоме") : fmt_w(hw));
+            row("Живлення", grid ? "від мережі" : "від батареї");
+            const float bp = id(ha_bp).state;
+            if (!std::isnan(bp) && fabsf(bp) > 20) row(bp > 0 ? "Батарея бере" : "Батарея віддає", fmt_w(fabsf(bp)));
+            // 13.11: куди йде різниця між «батарея віддає» і «споживання» — щоб числа сходились і в цьому вікні
+            const float own = (grid || std::isnan(bp) || std::isnan(hw)) ? NAN : -bp - hw;
+            if (!std::isnan(own) && bp < -20 && own >= 5.0f && own <= 500.0f) row("Сам інвертор бере", fmt_w(own));
+          }
+          if (!text.empty() && text.back() == '\n') text.pop_back();
+          // вікно подробиць: лише OK (без «Повторити» — це для голосових сповіщень), саме ховається за 30 с
+          pui::msg(title, text, false);
+          id(info_hide).execute();
+  - id: info_hide
+    mode: restart
+    then:
+      - delay: 30s
+      - lambda: pui::msg_hide();
+
+  # «Світло» на «Дім»: перемкнути; світильник не на зв'язку — пояснення у вікні
+  - id: light_toggle
+    then:
+      - lambda: 'id(led_flash_kind) = 13; id(led_flash_until) = (millis() + 400) | 1; id(update_led).execute();'
+      - if:
+          condition:
+            lambda: return id(ha_light_st).state == "on" || id(ha_light_st).state == "off";
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: light.sonoff_1001889aeb
+          else:
+            - script.execute:
+                id: msg_show
+                title: "Світло в коридорі"
+                message: "Світильник не на зв'язку з Home Assistant — керувати ним зараз не можна."
+  # повзунок яскравості світла відпущено (власник 03.11: «кроме включения и отключения света нужна регулировка яркости»)
+  - id: light_set
+    parameters:
+      pct: int
+    then:
+      - lambda: 'id(led_flash_kind) = 13; id(led_flash_until) = (millis() + 400) | 1; id(update_led).execute();'
+      - homeassistant.action:
+          action: light.turn_on
+          data:
+            entity_id: light.sonoff_1001889aeb
+          data_template:
+            brightness_pct: "{{ b }}"
+          variables:
+            b: !lambda return pct;
+
+  # Голос: вікно стану (слухаю / думаю / відповідаю / помилка), значок мікрофона в рядку стану, «Говорити», світлодіод —
+  # усе за фазою (малює pui)
+  - id: draw_voice
+    mode: restart
+    then:
+      - lambda: |-
+          int ph = id(va_phase);
+          bool show = ph >= 1 && ph <= 4;
+          // Відкрите меню не закривається (власник 05.11: «меню не закрывается само»): стан розмови — рядком унизу меню,
+          // голос звучить як завжди; вікно голосу з'явиться, щойно меню закриють (якщо розмова ще йде).
+          if (show && m2menu::is_open()) {
+            static const char *const ms[] = {"", "Слухаю…", "Думаю…", "", ""};
+            m2menu::toast((ph == 3 || ph == 4) && !id(va_text).empty() ? id(va_text).c_str() : ms[ph]);
+          }
+          if (ph == 0 || ph >= 4) id(va_online) = false;   // розмова скінчилась — ✦ гасне
+          pui::flag(pui::F_ONLINE, id(va_online));
+          pui::voice(ph, id(va_text));
+          id(update_led).execute();
+
+font:
+  # Як у ПОТУЖНОМУ РАДІО: Roboto — текст, Montserrat Bold — числа й заголовки; 4 біти, легкий хінтинг, гамма 0,85
+  # (свій components/font — штатний компонент із відмальовкою, як у tools/make_aafonts.py радіо).
+  # Roboto Medium (500) замість Regular: «шрифт не комфортный для быстрого восприятия» (власник 06.11) — жирніші штрихи
+  - file: "fonts/Roboto-Medium.ttf"
+    id: f_s
+    size: 14
+    bpp: 4
+    glyphsets: [GF_Latin_Core, GF_Cyrillic_Core]
+    glyphs: "Δ≈"   # ≈ — «оцінка» перед потужністю батареї без BMS (13.11)
+  - file: "fonts/Roboto-Medium.ttf"
+    id: f_m
+    size: 16
+    bpp: 4
+    glyphsets: [GF_Latin_Core, GF_Cyrillic_Core]
+    glyphs: "Δ"
+  - file: "fonts/Montserrat-Bold.ttf"
+    id: f_t
+    size: 20
+    bpp: 4
+    glyphsets: [GF_Latin_Core, GF_Cyrillic_Core]
+  - file: "fonts/Montserrat-Bold.ttf"
+    id: f_xl
+    size: 40
+    bpp: 4
+    glyphs: "0123456789%—-°,.: "
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: f_icon
+    size: 20
+    bpp: 4
+    glyphs:
+      - "\U000F0241"  # flash (мережа є)
+      - "\U000F0128"  # chart-bar (вкладка «Споживання», 09.11)
+      - "\U000F0151"  # timer-outline (таймер у рядку стану)
+      - "\U000F0243"  # flash-off (мережі немає)
+      - "\U000F078F"  # alarm-light (тривога)
+      - "\U000F05A9"  # wifi
+      - "\U000F05AA"  # wifi-off
+      - "\U000F091F"  # wifi-strength-1 (список мереж)
+      - "\U000F0921"  # wifi-strength-1-lock
+      - "\U000F0922"  # wifi-strength-2
+      - "\U000F0924"  # wifi-strength-2-lock
+      - "\U000F0925"  # wifi-strength-3
+      - "\U000F0927"  # wifi-strength-3-lock
+      - "\U000F0928"  # wifi-strength-4
+      - "\U000F092A"  # wifi-strength-4-lock
+      - "\U000F012C"  # check (поточна мережа)
+      - "\U000F140B"  # lightning-bolt (енергія)
+      - "\U000F0079"  # battery
+      - "\U000F0084"  # battery-charging
+      - "\U000F008E"  # battery-outline
+      - "\U000F007A"  # battery-10
+      - "\U000F007B"  # battery-20
+      - "\U000F007C"  # battery-30
+      - "\U000F007D"  # battery-40
+      - "\U000F007E"  # battery-50
+      - "\U000F007F"  # battery-60
+      - "\U000F0080"  # battery-70
+      - "\U000F0081"  # battery-80
+      - "\U000F0082"  # battery-90
+      - "\U000F0D3E"  # transmission-tower (мережа)
+      - "\U000F19DD"  # transmission-tower-off
+      - "\U000F02DC"  # home (дім)
+      - "\U000F062E"  # tune (керування)
+      - "\U000F1903"  # home-lightning-bolt
+      - "\U000F036C"  # microphone
+      - "\U000F036D"  # microphone-off
+      - "\U000F0439"  # radio (Т105: радіо ввімкнене)
+      - "\U000F0319"  # lan-disconnect (немає зв'язку з HA)
+      - "\U000F0674"  # creation (онлайн-помічник)
+      - "\U000F0335"  # lightbulb
+      - "\U000F0336"  # lightbulb-outline
+      - "\U000F009E"  # bell-ring
+      - "\U000F00DF"  # brightness-6
+      - "\U000F057E"  # volume-high
+      - "\U000F0140"  # chevron-down (списки)
+      - "\U000F0141"  # chevron-left (назад)
+      - "\U000F0142"  # chevron-right (далі)
+      - "\U000F0450"  # refresh (шукати мережі)
+      - "\U000F02FD"  # information-outline (про пристрій)
+      - "\U000F0709"  # restart
+      - "\U000F0493"  # cog (налаштування)
+      - "\U000F0208"  # eye (показати пароль)
+      - "\U000F0209"  # eye-off
+      - "\U000F0F9C"  # home-import-outline (домашня мережа)
+      - "\U000F00AF"  # bluetooth
+      - "\U000F00B2"  # bluetooth-off
+      - "\U000F04E1"  # swap-horizontal (балансування)
+      - "\U000F050F"  # thermometer
+      - "\U000F0594"  # weather-night (прогноз)
+      - "\U000F0590"  # weather-cloudy (прогноз)
+      - "\U000F0026"  # alert (прогноз)
+      - "\U000F0591"  # weather-fog (прогноз)
+      - "\U000F0592"  # weather-hail (прогноз)
+      - "\U000F0593"  # weather-lightning (прогноз)
+      - "\U000F067E"  # weather-lightning-rainy (прогноз)
+      - "\U000F0595"  # weather-partly-cloudy (прогноз)
+      - "\U000F0596"  # weather-pouring (прогноз)
+      - "\U000F0597"  # weather-rainy (прогноз)
+      - "\U000F0598"  # weather-snowy (прогноз)
+      - "\U000F067F"  # weather-snowy-rainy (прогноз)
+      - "\U000F0599"  # weather-sunny (прогноз)
+      - "\U000F059D"  # weather-windy (прогноз)
+      - "\U000F059E"  # weather-windy-variant (прогноз)
+      - "\U000F0A39"  # help-circle-outline (прогноз)
+      - "\U000F0156"  # close (прогноз)
+      - "\U000F04FE"  # target (калібрування сенсора)
+  # сцени погоди (Б79): сонце, місяць, хмара, вітер, тривога, блискавка
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: wx_m
+    size: 30
+    bpp: 4
+    glyphs:
+      - "\U000F0599"
+      - "\U000F0F65"
+      - "\U000F015F"
+      - "\U000F059D"
+      - "\U000F0026"
+      - "\U000F0241"
+  # сцени погоди (Б79): сонце, місяць, хмара, вітер, тривога, блискавка
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: wx_l
+    size: 46
+    bpp: 4
+    glyphs:
+      - "\U000F0599"
+      - "\U000F0F65"
+      - "\U000F015F"
+      - "\U000F059D"
+      - "\U000F0026"
+      - "\U000F0241"
+  # сцени погоди (Б79): крапля, сніжинка, зірка, град, блискавка
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: wx_ps
+    size: 12
+    bpp: 4
+    glyphs:
+      - "\U000F058C"
+      - "\U000F0717"
+      - "\U000F0AE2"
+      - "\U000F09DF"
+      - "\U000F0241"
+  # сцени погоди (Б79): крапля, сніжинка, зірка, град, блискавка
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: wx_pl
+    size: 18
+    bpp: 4
+    glyphs:
+      - "\U000F058C"
+      - "\U000F0717"
+      - "\U000F0AE2"
+      - "\U000F09DF"
+      - "\U000F0241"
+  - file: "fonts/materialdesignicons-webfont-7.4.47.ttf"
+    id: f_big
+    size: 40
+    bpp: 4
+    glyphs:
+      - "\U000F01DA"  # download (екран оновлення прошивки, 16.11)
+      - "\U000F0479"  # sd (той самий екран — підготовка карти пам'яті, 17.11, Т171)
+      - "\U000F05E0"  # check-circle (оновлення: готово)
+      - "\U000F0028"  # alert-circle (оновлення: помилка)
+      - "\U000F0594"  # weather-night
+      - "\U000F0590"  # weather-cloudy
+      - "\U000F0026"  # alert
+      - "\U000F0591"  # weather-fog
+      - "\U000F0592"  # weather-hail
+      - "\U000F0593"  # weather-lightning
+      - "\U000F067E"  # weather-lightning-rainy
+      - "\U000F0595"  # weather-partly-cloudy
+      - "\U000F0596"  # weather-pouring
+      - "\U000F0597"  # weather-rainy
+      - "\U000F0598"  # weather-snowy
+      - "\U000F067F"  # weather-snowy-rainy
+      - "\U000F0599"  # weather-sunny
+      - "\U000F059D"  # weather-windy
+      - "\U000F059E"  # weather-windy-variant
+      - "\U000F0A39"  # cloud-question (погода невідома)
+      - "\U000F0565"  # shield-check (тривоги немає)
+      - "\U000F078F"  # alarm-light (тривога)
+      - "\U000F036C"  # microphone
+
+# Хто з компонентів забирає час головного циклу (журнал раз на хвилину): кількість, середній і найдовший час проходу.
+# Екран малює окрема задача (pui) — у цьому звіті його немає; свій звіт — «perf» (консоль) і рядок perf раз на хвилину.
+runtime_stats:
+  log_interval: 60s

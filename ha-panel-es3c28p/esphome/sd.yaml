@@ -1,0 +1,331 @@
+# Т170 (17.11.2026, власник обрав «Карта памяти»): карта microSD панелі — components/panel_sd. Карта підключається сама:
+# вставили — за ≤ 30 с, вийняли — за ≤ 5 с; стан, обсяг, вільне місце й швидкість — у HA.
+# Т171 (17.11, власник: «для подготовки карты памяти для своего формата и создания нужных системных папок, в меню
+# настроек должен быть пункт с картой памяти: который будет выполнять форматирование и настройку»; «если состояние карты
+# памяти при чтении не соответвуют (не та файловая система или нет нужных папок) сразу предложить форматирование
+# всплывающим окном, по нажатию которого произойдет форматирование с подробным ходом выполнения»):
+#  - карта не FAT чи без тек панелі — вікно-питання «Підготувати / Пізніше» (раз на вставлення; вимикач «Пропонувати
+#    підготовку»; без відповіді 90 с — ховається, як «Пізніше»);
+#  - «Підготувати» (у вікні чи в меню «Карта пам'яті» з підтвердженням) — хід на весь екран: форматування з лічбою МБ,
+#    мітка, теки, перевірка запису й читання; готово — екран сам закривається за 6 с, помилка — за 10 с.
+# Сама панель карту НІКОЛИ не форматує — лише за дією власника.
+panel_sd:
+  id: sdcard
+
+globals:
+  - id: sd_job_seen     # останній показаний номер ходу підготовки (PanelSd::job_seq)
+    type: uint32_t
+    initial_value: '0'
+  - id: sd_job_on       # екран ходу підготовки показано
+    type: bool
+    initial_value: 'false'
+  - id: sd_job_end      # коли підготовка закінчилась (millis | 1; 0 — ще йде чи не було)
+    type: uint32_t
+    initial_value: '0'
+  - id: sd_prompt_seen  # пропозиція, на яку вже відповіли (PanelSd::prompt_seq)
+    type: uint32_t
+    initial_value: '0'
+  - id: sd_ask_ms       # коли показано вікно-питання (millis | 1; 0 — не показано)
+    type: uint32_t
+    initial_value: '0'
+  - id: sd_sim_pct      # консоль «sd sim»: хід уявної підготовки, 0…1
+    type: float
+    initial_value: '0'
+  # чорна скринька (Т170, крок 2): середні BMS за хвилину і попередні стани для подій (−1 — ще не бачили)
+  - id: bb_n
+    type: int
+    initial_value: '0'
+  - id: bb_si
+    type: float
+    initial_value: '0'
+  - id: bb_sp
+    type: float
+    initial_value: '0'
+  - id: bb_sec
+    type: int
+    initial_value: '0'
+  - id: bb_pg           # світло (з HA)
+    type: int
+    initial_value: '-1'
+  - id: bb_pa           # зв'язок з HA
+    type: int
+    initial_value: '-1'
+  - id: bb_pb           # зв'язок з BMS
+    type: int
+    initial_value: '-1'
+
+binary_sensor:
+  - platform: template
+    name: "Карта пам'яті"
+    id: sd_present
+    icon: mdi:sd
+    lambda: return id(sdcard)->mounted();
+
+sensor:
+  - platform: template
+    name: "Карта пам'яті: вільно"
+    id: sd_free
+    icon: mdi:sd
+    unit_of_measurement: "ГБ"
+    accuracy_decimals: 1
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: |-
+      if (!id(sdcard)->mounted()) return NAN;
+      return id(sdcard)->free_mb() / 1024.0f;
+
+text_sensor:
+  - platform: template
+    name: "Карта пам'яті: стан (SD)"   # «SD» — ESPHome робить з кириличної назви id з підкреслень, і «стан» збігся б довжиною з «Причина перезапуску»
+    id: sd_state
+    icon: mdi:sd
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: return id(sdcard)->status();
+
+switch:
+  # Т171: «само» — з вимикачем (меню «Карта пам'яті» → «Пропонувати підготовку»)
+  - platform: template
+    name: "Карта пам'яті: пропонувати підготовку (SD)"
+    id: set_sd_ask
+    icon: mdi:sd
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+  # Т170, крок 2: «чорна скринька» — з вимикачем (меню «Карта пам'яті» → «Чорна скринька» і HA)
+  - platform: template
+    name: "Карта пам'яті: чорна скринька (SD)"
+    id: set_sd_bb
+    icon: mdi:file-chart
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
+script:
+  # «Стерти й підготувати» з меню (m2menu: після закриття меню).
+  # Без жодних блокувань: 17.11 о 23:31 власник натиснув «Підготувати» у вікні, поки стояло перевірочне «sd lock 1» (від
+  # хибних дотиків з комп'ютера), — вікно закрилось, і нічого не сталось. Блокування прибрано; екран ходу перевіряється
+  # «sd sim» (без карти)
+  - id: sd_format
+    then:
+      - lambda: |-
+          ESP_LOGI("sd", "власник у меню: «Стерти й підготувати»");
+          id(sdcard)->request(panel_sd::PanelSd::REQ_FORMAT);
+  # відповідь у вікні-питанні (ha-panel.yaml: A_MSG_REPEAT — «Підготувати», A_MSG_OK — «Пізніше»)
+  - id: sd_answer
+    parameters:
+      prepare: bool
+    then:
+      - lambda: |-
+          id(sd_prompt_seen) = id(sdcard)->prompt_seq();
+          id(sd_ask_ms) = 0;
+          pui::msg_hide();
+          ESP_LOGI("sd", "власник у вікні-питанні: «%s»", prepare ? "Підготувати" : "Пізніше");
+          if (prepare) id(sdcard)->request(panel_sd::PanelSd::REQ_FORMAT);
+  # консоль «sd sim» / «sd sim fail»: екран ходу підготовки — ті самі етапи й рядки, що в panel_sd::format_, але БЕЗ
+  # карти (перевірити знімками, не стираючи карту власника); числа — як для карти 1,9 ГБ (дві таблиці FAT ≈ 1 МБ)
+  - id: sd_sim
+    mode: restart
+    parameters:
+      fail: bool
+    then:
+      - lambda: |-
+          m2menu::close_now();
+          pui::activity();
+          id(sd_sim_pct) = 0;
+          pui::job_screen(pui::OTA_RECV, 1, "перевірка екрана — карту не чіпаю", "Відключаю карту…");
+          id(bl_fast) = true;
+          id(bl_apply).execute();
+      - delay: 700ms
+      - lambda: 'pui::job_screen(pui::OTA_RECV, 2, "перевірка екрана — карту не чіпаю", "Перевіряю карту…");'
+      - delay: 700ms
+      - while:
+          condition:
+            lambda: 'return id(sd_sim_pct) < (fail ? 0.4f : 1.0f);'
+          then:
+            - delay: 120ms
+            - lambda: |-
+                id(sd_sim_pct) = std::min(1.0f, id(sd_sim_pct) + 0.02f);
+                char a[16], ln[64];
+                snprintf(a, sizeof a, "%.1f", id(sd_sim_pct) * 0.97f);
+                for (char *p = a; *p; p++)
+                  if (*p == '.') *p = ',';
+                snprintf(ln, sizeof ln, "Форматую: %s з 1,0 МБ", a);
+                pui::job_screen(pui::OTA_RECV, 5 + 75 * id(sd_sim_pct), "перевірка екрана — карту не чіпаю", ln);
+      - if:
+          condition:
+            lambda: return fail;
+          then:
+            - lambda: 'pui::job_screen(pui::OTA_FAIL, -1, "перевірка екрана — карту не чіпаю", "Не вдалося відформатувати (код FatFs 1)");'
+            - delay: 10s
+          else:
+            - lambda: 'pui::job_screen(pui::OTA_RECV, 80, "перевірка екрана — карту не чіпаю", "Ставлю мітку PANEL HA…");'
+            - delay: 600ms
+            - lambda: 'pui::job_screen(pui::OTA_RECV, 82, "перевірка екрана — карту не чіпаю", "Підключаю й створюю теки…");'
+            - delay: 900ms
+            - lambda: 'id(sd_sim_pct) = 0;'
+            - while:
+                condition:
+                  lambda: return id(sd_sim_pct) < 1.0f;
+                then:
+                  - delay: 150ms
+                  - lambda: |-
+                      id(sd_sim_pct) = std::min(1.0f, id(sd_sim_pct) + 0.1f);
+                      const bool rd = id(sd_sim_pct) > 0.5f;
+                      pui::job_screen(pui::OTA_RECV, 85 + 14 * id(sd_sim_pct), "перевірка екрана — карту не чіпаю",
+                                      rd ? "Перевіряю читання…" : "Перевіряю запис…");
+            - lambda: 'pui::job_screen(pui::OTA_DONE, 100, "перевірка екрана — карту не чіпаю", "Готово за 9 с: FAT32, вільно 1,8 ГБ");'
+            - delay: 6s
+      - lambda: |-
+          pui::job_screen(pui::OTA_OFF, 0, "", "");
+          pui::activity();
+          id(bl_fast) = true;
+          id(bl_apply).execute();
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          using P = panel_sd::PanelSd;
+          auto *sd = id(sdcard);
+          // ---- хід підготовки → екран ходу (той самий, що для прошивки)
+          const uint32_t js = sd->job_seq();
+          if (js != id(sd_job_seen)) {
+            id(sd_job_seen) = js;
+            const int j = sd->job();
+            if (j != P::JOB_IDLE) {
+              std::string line, sub;
+              sd->job_text(line, sub);
+              const uint8_t stage = j == P::JOB_DONE ? pui::OTA_DONE : (j == P::JOB_FAIL ? pui::OTA_FAIL : pui::OTA_RECV);
+              pui::job_screen(stage, sd->job_pct(), sub, line);
+              id(sd_job_end) = (j == P::JOB_DONE || j == P::JOB_FAIL) ? (millis() | 1) : 0;
+              if (!id(sd_job_on)) {   // початок: меню геть, екран яскравий (екран ходу — як при оновленні прошивки)
+                id(sd_job_on) = true;
+                m2menu::close_now();
+                pui::activity();
+                id(bl_fast) = true;
+                id(bl_apply).execute();
+              }
+            }
+          }
+          if (id(sd_job_end) != 0 && millis() - id(sd_job_end) > (sd->job() == P::JOB_DONE ? 6000u : 10000u)) {
+            id(sd_job_end) = 0;
+            id(sd_job_on) = false;
+            pui::job_screen(pui::OTA_OFF, 0, "", "");
+            pui::activity();
+            id(bl_fast) = true;
+            id(bl_apply).execute();
+          }
+          // ---- пропозиція підготувати: карта не FAT чи без тек панелі (раз на вставлення)
+          const int st = sd->state();
+          const bool bad = st == P::ST_BADFS || st == P::ST_UNPREP;
+          if (id(sd_ask_ms) != 0) {
+            if (!pui::msg_question() || !bad) {
+              // питання закрили не кнопкою (зверху стало інше вікно) — спитати знову, коли звільниться; карту вийняли
+              // чи підготували з меню — питання вже не до речі
+              if (pui::msg_question()) pui::msg_hide();
+              id(sd_ask_ms) = 0;
+              if (!bad) id(sd_prompt_seen) = sd->prompt_seq();
+            } else if (millis() - id(sd_ask_ms) > 90000u) {
+              // без відповіді 90 с — сховати (екран при питанні яскравий; уночі не світити до ранку), як «Пізніше»
+              ESP_LOGI("sd", "вікно-питання без відповіді 90 с — ховаю (підготувати можна в меню «Карта пам'яті»)");
+              pui::msg_hide();
+              id(sd_ask_ms) = 0;
+              id(sd_prompt_seen) = sd->prompt_seq();
+            }
+          }
+          const uint32_t ps = sd->prompt_seq();
+          if (ps != id(sd_prompt_seen) && id(sd_ask_ms) == 0 && bad) {
+            if (!id(set_sd_ask).state) {
+              id(sd_prompt_seen) = ps;   // вимкнено — не питати (стан — у меню й HA)
+            } else if (!pui::msg_shown() && !pui::ota_active() && !m2menu::is_open() &&
+                       (id(va_phase) == 0 || id(va_phase) >= 5) &&
+                       id(panel_media)->state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+              char b[320], u[16];
+              snprintf(u, sizeof u, "%.1f", sd->used_mb() / 1024.0f);
+              for (char *p = u; *p; p++)
+                if (*p == '.') *p = ',';
+              if (st == P::ST_BADFS)
+                snprintf(b, sizeof b, "Карта не читається: файлова система не FAT (мабуть, exFAT чи NTFS).\n"
+                                      "Підготувати її для панелі? Усе на карті буде стерто.");
+              else
+                snprintf(b, sizeof b, "Карта ще не підготовлена для панелі: немає її тек.\n"
+                                      "Підготувати? Усе на карті (зайнято %s ГБ) буде стерто.", u);
+              pui::ask("Карта пам'яті", b, "Підготувати", "Пізніше");
+              id(sd_ask_ms) = millis() | 1;
+              pui::activity();
+              id(bl_fast) = true;
+              id(bl_apply).execute();
+              ESP_LOGI("sd", "питаю власника: підготувати карту? (%s)", st == P::ST_BADFS ? "не FAT" : "немає тек");
+            }
+          }
+  # Т170, крок 2 (18.11, власник: «Да, делай»): «чорна скринька» на карті (components/panel_sd: bb_add → файл дня
+  # /panel/logs/РРРР-ММ-ДД.csv). Події — одразу: світло (з HA), зв'язок з HA і з BMS. Щохвилини рядок: світло, напруга
+  # мережі й навантаження (з HA; без HA — порожньо, щоб не писати застаріле), BMS напряму по Bluetooth (напруга, заряд,
+  # середні за хвилину струм і потужність, мін/макс комірки, температура), зв'язок з HA і BMS, заряд самої панелі.
+  # Вимикач «Чорна скринька» (меню «Карта пам'яті» і HA): вимкнено — нічого не пишеться й не накопичується
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto *sd = id(sdcard);
+          // 18.11 (Т170, крок 3): «Графіки» відкриті — раз на хвилину дочитати нове (сьогодні росте щохвилини)
+          static uint8_t gr_tick = 0;
+          if (pui::page() == pui::PG_LOG) {
+            if (++gr_tick >= 12) { gr_tick = 0; sd->bb_graph_request(); }
+          } else {
+            gr_tick = 0;
+          }
+          const bool on = id(set_sd_bb).state;
+          sd->bb_enable(on);
+          if (!on) {
+            id(bb_n) = 0;
+            id(bb_si) = 0;
+            id(bb_sp) = 0;
+            id(bb_sec) = 0;
+            return;
+          }
+          const int a = (api::global_api_server != nullptr && api::global_api_server->is_connected()) ? 1 : 0;
+          if (a != id(bb_pa)) {
+            if (id(bb_pa) >= 0 || a == 1) sd->bb_add(a ? "HA на зв'язку" : "HA не на зв'язку", "");
+            id(bb_pa) = a;
+          }
+          const int g = (a && id(ha_grid).has_state()) ? (id(ha_grid).state ? 1 : 0) : -1;
+          if (g >= 0) {
+            if (id(bb_pg) >= 0 && g != id(bb_pg)) sd->bb_add(g ? "світло з'явилось" : "світло зникло", "");
+            id(bb_pg) = g;
+          }
+          const int b = id(b1_online).state ? 1 : 0;
+          if (b != id(bb_pb)) {
+            if (id(bb_pb) >= 0 || b == 1) sd->bb_add(b ? "BMS на зв'язку" : "BMS не на зв'язку", "");
+            id(bb_pb) = b;
+          }
+          if (b && !std::isnan(id(b1_i).state) && !std::isnan(id(b1_p).state)) {
+            id(bb_si) += id(b1_i).state;
+            id(bb_sp) += id(b1_p).state;
+            id(bb_n)++;
+          }
+          id(bb_sec) += 5;
+          if (id(bb_sec) < 60) return;
+          id(bb_sec) = 0;
+          auto f = [](float x, int d) -> std::string {
+            if (std::isnan(x)) return "";
+            char s[16];
+            snprintf(s, sizeof s, "%.*f", d, x);
+            for (char *p = s; *p; p++)
+              if (*p == '.') *p = ',';
+            return s;
+          };
+          const float n = (float) id(bb_n);
+          const int pp = panel_bat::st().pct;
+          char row[192];
+          // світло;мережа В;BMS В;заряд %;струм А;потужність Вт;комірка мін В;комірка макс В;темп. °C;навантаження Вт;HA;BMS;панель %
+          snprintf(row, sizeof row, "%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%d;%d;%s", g < 0 ? "" : (g ? "1" : "0"),
+                   a ? f(id(ha_gridv).state, 0).c_str() : "", b ? f(id(b1_v).state, 2).c_str() : "",
+                   b ? f(id(b1_soc).state, 0).c_str() : "", n > 0 ? f(id(bb_si) / n, 2).c_str() : "",
+                   n > 0 ? f(id(bb_sp) / n, 0).c_str() : "", b ? f(id(b1_min).state, 3).c_str() : "",
+                   b ? f(id(b1_max).state, 3).c_str() : "", b ? f(id(b1_t1).state, 1).c_str() : "",
+                   a ? f(id(ha_load).state, 0).c_str() : "", a, b, pp >= 0 ? to_string(pp).c_str() : "");
+          sd->bb_add("", row);
+          id(bb_n) = 0;
+          id(bb_si) = 0;
+          id(bb_sp) = 0;

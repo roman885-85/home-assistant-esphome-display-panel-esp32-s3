@@ -1,0 +1,19 @@
+{#- Навантаження на виході інвертора, Вт (межі 0–5000; поза межами — немає значення).
+    Від батареї (Off-Grid) регістр активної потужності правильний, але приходить без знаку (65534 = −2 Вт).
+    Від мережі регістр показує ~0, тож рахуємо з повної потужності мінус реактивний струм вихідного фільтра
+    (0,3 А при 218 В без навантаження → 0,001376 См). Струм інвертор дає з кроком 0,1 А: 0,3 А і менше —
+    це лише фільтр, навантаження немає (0 Вт); наступний крок 0,4 А ≈ 58 Вт. -#}
+{%- set mode = states('sensor.anenji_4200_protocol_1_operating_mode') -%}
+{%- set lp = states('sensor.anenji_4200_protocol_1_load_power') -%}
+{%- set u = states('sensor.anenji_4200_protocol_1_output_voltage') | float(0) -%}
+{%- set a = states('sensor.anenji_4200_protocol_1_output_current') | float(0) -%}
+{%- if mode == 'Off-Grid' and is_number(lp) -%}
+{%- set p = lp | int -%}{%- if p > 32767 -%}{%- set p = p - 65536 -%}{%- endif -%}
+{%- set p = [p, 0] | max -%}
+{%- elif a <= 0.35 -%}
+{%- set p = 0 -%}
+{%- else -%}
+{%- set s = u * a -%}{%- set q = u * u * 0.001376 -%}
+{%- set p = ((([s * s - q * q, 0] | max) ** 0.5) | round(0)) | int -%}
+{%- endif -%}
+{%- if 0 <= p <= 5000 -%}{{ p }}{%- else -%}{{ none }}{%- endif -%}

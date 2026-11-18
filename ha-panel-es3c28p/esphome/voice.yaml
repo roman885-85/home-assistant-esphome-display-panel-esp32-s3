@@ -1,0 +1,189 @@
+# Звук і голосове керування панелі.
+# Слово-пробудження розпізнає сама плата: micro_wake_word (TensorFlow Lite Micro з ESP-NN — векторні «ШІ»-інструкції
+# ESP32-S3). Після нього мова йде в Assist HA (розпізнавання, команди, відповідь голосом із динаміка панелі).
+# Етап 1 (цей файл): мікрофон і динамік — штатні i2s_audio на одній шині, по черзі (як в офіційних ESP32-S3-BOX-3
+# та M5Stack Atom Echo): на час звуку слухання зупиняється. Етап 2 — свій повнодуплексний I2S (як у радіо) з esp_aec.
+
+i2s_audio:
+  - id: i2s_bus
+    i2s_lrclk_pin: 7
+    i2s_bclk_pin: 5
+    i2s_mclk_pin: 4
+
+audio_dac:
+  - platform: es8311
+    id: codec
+    i2c_id: bus_i2c
+    address: 0x18
+    use_mclk: true
+    use_microphone: true   # АЦП кодека для мікрофона (дільники АЦП для 48 і 16 кГц однакові)
+    mic_gain: 42DB
+    sample_rate: 48000
+    bits_per_sample: 16bit
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: i2s_bus
+    i2s_din_pin: 6
+    adc_type: external
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: left
+
+speaker:
+  - platform: i2s_audio
+    id: spk
+    i2s_audio_id: i2s_bus
+    i2s_dout_pin: 8
+    dac_type: external
+    audio_dac: codec
+    channel: mono
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    buffer_duration: 100ms
+
+media_player:
+  - platform: speaker
+    id: panel_media
+    name: Speaker
+    volume_initial: 0.6
+    announcement_pipeline:
+      speaker: spk
+      format: FLAC
+      sample_rate: 48000
+      num_channels: 1
+    on_announcement:
+      - switch.turn_on: amp_en
+      # шина одна: якщо мікрофон слухає — зупинити слухання, поки звучить
+      - if:
+          condition:
+            microphone.is_capturing:
+          then:
+            - script.execute: ww_stop
+    on_idle:
+      - delay: 300ms
+      - switch.turn_off: amp_en
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            - script.execute: ww_start
+
+switch:
+  - platform: gpio
+    id: amp_en
+    name: Speaker amplifier
+    icon: mdi:speaker
+    entity_category: config
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: 1
+      inverted: true   # низький рівень = підсилювач увімкнено
+  - platform: template
+    id: mic_mute
+    name: Microphone mute
+    icon: mdi:microphone-off
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+    on_turn_on:
+      - microphone.mute: mic
+      - lambda: id(va_phase) = 5;
+      - script.execute: ww_stop
+      - script.execute: draw_voice
+      - script.execute: draw_ctrl
+    on_turn_off:
+      - microphone.unmute: mic
+      - lambda: id(va_phase) = 0;
+      - script.execute: ww_start
+      - script.execute: draw_voice
+      - script.execute: draw_ctrl
+
+micro_wake_word:
+  id: mww
+  microphone: mic
+  models:
+    - model: wake_models/okay_nabu/manifest.json
+      id: ww_nabu
+    - model: wake_models/hey_jarvis/manifest.json
+      id: ww_jarvis
+  on_wake_word_detected:
+    - voice_assistant.start:
+        wake_word: !lambda return wake_word;
+
+voice_assistant:
+  id: va
+  microphone: mic
+  media_player: panel_media
+  micro_wake_word: mww
+  noise_suppression_level: 2
+  auto_gain: 31dBFS
+  volume_multiplier: 2.0
+  on_listening:
+    - lambda: |-
+        id(va_phase) = 1;
+        id(va_text) = "";
+    - script.execute: draw_voice
+  on_stt_vad_end:
+    - lambda: id(va_phase) = 2;
+    - script.execute: draw_voice
+  on_stt_end:
+    - lambda: id(va_text) = voice_heard::ua(x);   # українська команда — правописом (voice_heard.h)
+    - script.execute: draw_voice
+  on_tts_start:
+    - lambda: |-
+        id(va_phase) = 3;
+        id(va_text) = x;
+    - script.execute: draw_voice
+  on_end:
+    # дочекатися початку відповіді, потім її кінця — шина I2S знову вільна
+    - wait_until:
+        condition:
+          media_player.is_announcing:
+        timeout: 0.5s
+    - wait_until:
+        - and:
+            - not:
+                media_player.is_announcing:
+            - not:
+                speaker.is_playing:
+    - lambda: |-
+        id(va_phase) = id(mic_mute).state ? 5 : 0;
+    - script.execute: ww_start
+    - script.execute: draw_voice
+  on_error:
+    - lambda: |-
+        id(va_phase) = 4;
+        id(va_text) = message;
+    - script.execute: draw_voice
+    - delay: 2500ms
+    - lambda: |-
+        id(va_phase) = id(mic_mute).state ? 5 : 0;
+    - script.execute: draw_voice
+  on_client_connected:
+    - lambda: 'id(va_phase) = id(mic_mute).state ? 5 : 0;'
+    - script.execute: ww_start
+    - script.execute: draw_voice
+  on_client_disconnected:
+    - script.execute: ww_stop
+    - lambda: id(va_phase) = 6;
+    - script.execute: draw_voice
+
+script:
+  - id: ww_start
+    then:
+      - if:
+          condition:
+            and:
+              - not:
+                  voice_assistant.is_running:
+              - switch.is_off: mic_mute
+              - lambda: return id(va_phase) != 6;
+          then:
+            - lambda: id(va).set_use_wake_word(false);
+            - micro_wake_word.start:
+  - id: ww_stop
+    then:
+      - micro_wake_word.stop:

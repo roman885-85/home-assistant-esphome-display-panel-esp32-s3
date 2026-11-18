@@ -1,0 +1,10 @@
+{
+  "domain": "outage_schedule",
+  "name": "Графік відключень (YASNO)",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/roman885-85/home-assistant-esphome-display-panel-esp32-s3",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.2"
+}

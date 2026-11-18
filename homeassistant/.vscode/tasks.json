@@ -1,0 +1,40 @@
+{
+  // Задачі: Terminal → Run Task… Інструментам потрібні адреса HA (змінна HA_URL, типово http://192.168.1.35:8123)
+  // і токен у ~/.ha-token (див. docs/ВСТАНОВЛЕННЯ.md). На macOS — системний /usr/bin/python3 (доступ до локальної мережі).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "HA: повна перевірка (лише читання)",
+      "type": "process",
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/audit.py"], "problemMatcher": []
+    },
+    {
+      "label": "HA: перевірка після оновлення/перезапуску",
+      "type": "process",
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/check_live.py", "--no-voice"], "problemMatcher": []
+    },
+    {
+      "label": "HA: зберегти панелі (зі злиттям змін власника)",
+      "type": "process",
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/build_dashboard.py", "--save"], "problemMatcher": []
+    },
+    {
+      "label": "HA: викласти автоматизації (усі)",
+      "type": "process",
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/mk_automations.py"], "problemMatcher": []
+    },
+    {
+      "label": "HA: викласти одну автоматизацію",
+      "type": "process",
+      "command": "python3", "osx": { "command": "/usr/bin/python3" }, "windows": { "command": "py" },
+      "args": ["tools/mk_automations.py", "--only", "${input:automationId}"], "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "automationId", "type": "promptString", "description": "id автоматизації (з tools/mk_automations.py), напр. breaker_keep_live" }
+  ]
+}

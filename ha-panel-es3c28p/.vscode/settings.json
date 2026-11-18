@@ -1,0 +1,14 @@
+{
+  // Теги ESPHome у YAML — щоб розширення YAML не позначало їх помилками
+  "yaml.customTags": ["!secret scalar", "!lambda scalar", "!include scalar", "!include mapping", "!include_dir_named scalar",
+                      "!include_dir_list scalar", "!extend scalar", "!remove scalar", "!input scalar"],
+  "files.encoding": "utf8",
+  "files.eol": "\n",
+  // теки збирання ESPHome (гігабайти) — не шукати й не стежити
+  "files.watcherExclude": { "**/.esphome/**": true, "**/.venv/**": true, "**/build/**": true },
+  "search.exclude": { "**/.esphome": true, "**/.venv": true, "**/build": true, "shots": true, "release": true },
+  // C/C++: шляхи до заголовків ESP-IDF з'являються лише після першого збирання — без них хвилясті лінії лише заважають
+  "C_Cpp.errorSquiggles": "disabled",
+  "[yaml]": { "editor.tabSize": 2, "editor.insertSpaces": true },
+  "[python]": { "editor.tabSize": 4 }
+}

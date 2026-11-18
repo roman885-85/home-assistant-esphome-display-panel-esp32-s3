@@ -1,0 +1,10 @@
+{
+  // Рекомендовані розширення VS Code для цього проєкту (VS Code запропонує поставити їх, коли відкриєте теку)
+  "recommendations": [
+    "esphome.esphome-vscode",      // ESPHome: перевірка й підказки в YAML прошивки
+    "redhat.vscode-yaml",          // YAML: підсвічування, теги !secret / !lambda
+    "ms-python.python",            // Python: інструменти tools/*.py
+    "ms-vscode.cpptools",          // C/C++: власні компоненти esphome/components/*
+    "yzhang.markdown-all-in-one"   // Markdown: документація docs/*.md
+  ]
+}

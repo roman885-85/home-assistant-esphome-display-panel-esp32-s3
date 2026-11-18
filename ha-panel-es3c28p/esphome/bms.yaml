@@ -1,0 +1,405 @@
+# ЗГЕНЕРОВАНО tools/gen_bms.py — не правити руками.
+# Міст JK BMS (JK_B1A8S10P, батарея з модулів Tesla 6S) по Bluetooth, протокол JK02_32S.
+# Набір — як у старого мосту ESP32-C3; дані йдуть у HA через API ESPHome (адреси jk_bms_* і jk_bms_2_*).
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+    interval: 1100ms
+    window: 30ms
+
+ble_client:
+  - mac_address: ${bms1_mac}
+    id: bms1_client
+
+jk_bms_ble:
+  - id: bms1
+    ble_client_id: bms1_client
+    protocol_version: JK02_32S
+    throttle: 5s
+
+sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    state_of_charge:
+      name: BMS1 State of charge
+      id: b1_soc
+    total_voltage:
+      name: BMS1 Total voltage
+      id: b1_v
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.02
+    current:
+      name: BMS1 Current
+      id: b1_i
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.2
+    power:
+      name: BMS1 Power
+      id: b1_p
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 5.0
+    charging_power:
+      name: BMS1 Charging power
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 5.0
+    discharging_power:
+      name: BMS1 Discharging power
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 5.0
+    capacity_remaining:
+      name: BMS1 Capacity remaining
+      id: b1_cap
+      filters:
+        - or:
+            - throttle: 300s
+            - delta: 1.0
+    full_charge_capacity:
+      name: BMS1 Full charge capacity
+      entity_category: diagnostic
+    min_cell_voltage:
+      name: BMS1 Min cell voltage
+      id: b1_min
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    max_cell_voltage:
+      name: BMS1 Max cell voltage
+      id: b1_max
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    min_voltage_cell:
+      name: BMS1 Min voltage cell
+      entity_category: diagnostic
+    max_voltage_cell:
+      name: BMS1 Max voltage cell
+      entity_category: diagnostic
+    delta_cell_voltage:
+      name: BMS1 Delta cell voltage
+      id: b1_delta
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.002
+    average_cell_voltage:
+      name: BMS1 Average cell voltage
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_1:
+      name: BMS1 Cell voltage 1
+      id: b1_c1
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_2:
+      name: BMS1 Cell voltage 2
+      id: b1_c2
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_3:
+      name: BMS1 Cell voltage 3
+      id: b1_c3
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_4:
+      name: BMS1 Cell voltage 4
+      id: b1_c4
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_5:
+      name: BMS1 Cell voltage 5
+      id: b1_c5
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_voltage_6:
+      name: BMS1 Cell voltage 6
+      id: b1_c6
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.003
+    cell_resistance_1:
+      name: BMS1 Cell resistance 1
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    cell_resistance_2:
+      name: BMS1 Cell resistance 2
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    cell_resistance_3:
+      name: BMS1 Cell resistance 3
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    cell_resistance_4:
+      name: BMS1 Cell resistance 4
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    cell_resistance_5:
+      name: BMS1 Cell resistance 5
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    cell_resistance_6:
+      name: BMS1 Cell resistance 6
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 0.002
+    temperature_sensor_1:
+      name: BMS1 Temperature 1
+      id: b1_t1
+      filters:
+        - or:
+            - throttle: 300s
+            - delta: 0.5
+    temperature_sensor_2:
+      name: BMS1 Temperature 2
+      id: b1_t2
+      filters:
+        - or:
+            - throttle: 300s
+            - delta: 0.5
+    mosfet_temperature:
+      name: BMS1 MOSFET temperature
+      id: b1_tm
+      filters:
+        - or:
+            - throttle: 300s
+            - delta: 0.5
+    balancer_status_bitmask:
+      name: BMS1 Balancer status
+      entity_category: diagnostic
+    balancing_current:
+      name: BMS1 Balancing current
+      id: b1_balc
+      filters:
+        - or:
+            - throttle: 60s
+            - delta: 0.05
+    charging_cycles:
+      name: BMS1 Charging cycles
+      id: b1_cyc
+    total_charging_cycle_capacity:
+      name: BMS1 Total charging cycle capacity
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 1.0
+    total_runtime:
+      name: BMS1 Total runtime
+      entity_category: diagnostic
+      filters:
+        - throttle: 600s
+    emergency_time_countdown:
+      name: BMS1 Emergency time countdown
+      entity_category: diagnostic
+      filters:
+        - or:
+            - throttle: 600s
+            - delta: 1.0
+  - platform: ble_client
+    type: rssi
+    ble_client_id: bms1_client
+    name: BMS1 Bluetooth signal
+    id: b1_rssi
+    entity_category: diagnostic
+    update_interval: 30s
+
+binary_sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    online_status:
+      name: BMS1 Online
+      id: b1_online
+      trigger_on_initial_state: true
+      on_state:
+        - script.execute: draw_bms
+    charging:
+      name: BMS1 Charging state
+      id: b1_chg
+    discharging:
+      name: BMS1 Discharging state
+      id: b1_dis
+    balancing:
+      name: BMS1 Balancing
+      id: b1_bal
+
+switch:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    charging:
+      name: BMS1 Charging
+      id: b1_sw_chg
+    discharging:
+      name: BMS1 Discharging
+      id: b1_sw_dis
+    balancer:
+      name: BMS1 Balancer
+      id: b1_sw_bal
+    emergency:
+      name: BMS1 Emergency
+      entity_category: config
+    disable_temperature_sensors:
+      name: BMS1 Disable temperature sensors
+      entity_category: config
+    display_always_on:
+      name: BMS1 Display always on
+      entity_category: config
+    smart_sleep:
+      name: BMS1 Smart sleep
+      entity_category: config
+    disable_pcl_module:
+      name: BMS1 Disable PCL module
+      entity_category: config
+    timed_stored_data:
+      name: BMS1 Timed stored data
+      entity_category: config
+    charging_float_mode:
+      name: BMS1 Charging float mode
+      entity_category: config
+  - platform: ble_client
+    ble_client_id: bms1_client
+    name: BMS1 Bluetooth connection
+    entity_category: config
+
+number:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    balance_trigger_voltage:
+      name: BMS1 Balance trigger voltage
+    cell_count:
+      name: BMS1 Cell count
+    total_battery_capacity:
+      name: BMS1 Total battery capacity
+    cell_voltage_overvoltage_protection:
+      name: BMS1 Cell voltage overvoltage protection
+    cell_voltage_overvoltage_recovery:
+      name: BMS1 Cell voltage overvoltage recovery
+    cell_voltage_undervoltage_protection:
+      name: BMS1 Cell voltage undervoltage protection
+    cell_voltage_undervoltage_recovery:
+      name: BMS1 Cell voltage undervoltage recovery
+    balancing_start_voltage:
+      name: BMS1 Balancing start voltage
+    voltage_calibration:
+      name: BMS1 Voltage calibration
+    current_calibration:
+      name: BMS1 Current calibration
+    power_off_voltage:
+      name: BMS1 Power off voltage
+    max_balance_current:
+      name: BMS1 Max balance current
+    max_charge_current:
+      name: BMS1 Max charge current
+    max_discharge_current:
+      name: BMS1 Max discharge current
+    smart_sleep_voltage:
+      name: BMS1 Smart sleep voltage
+      min_value: 2
+      max_value: 4.35
+    cell_soc100_voltage:
+      name: BMS1 Cell SOC100 voltage
+      min_value: 2
+      max_value: 4.35
+    cell_soc0_voltage:
+      name: BMS1 Cell SOC0 voltage
+      min_value: 2
+      max_value: 4.35
+    cell_request_charge_voltage:
+      name: BMS1 Cell request charge voltage
+      min_value: 0.003
+      max_value: 4.35
+    cell_request_float_voltage:
+      name: BMS1 Cell request float voltage
+      min_value: 0.003
+      max_value: 4.35
+    cell_request_charge_voltage_time:
+      name: BMS1 Cell request charge voltage time
+    cell_request_float_voltage_time:
+      name: BMS1 Cell request float voltage time
+    charge_overcurrent_protection_delay:
+      name: BMS1 Charge overcurrent protection delay
+    charge_overcurrent_protection_recovery_time:
+      name: BMS1 Charge overcurrent protection recovery time
+    discharge_overcurrent_protection_delay:
+      name: BMS1 Discharge overcurrent protection delay
+    discharge_overcurrent_protection_recovery_time:
+      name: BMS1 Discharge overcurrent protection recovery time
+    short_circuit_protection_delay:
+      name: BMS1 Short circuit protection delay
+    short_circuit_protection_recovery_time:
+      name: BMS1 Short circuit protection recovery time
+    charge_overtemperature_protection:
+      name: BMS1 Charge overtemperature protection
+    charge_overtemperature_protection_recovery:
+      name: BMS1 Charge overtemperature protection recovery
+    discharge_overtemperature_protection:
+      name: BMS1 Discharge overtemperature protection
+    discharge_overtemperature_protection_recovery:
+      name: BMS1 Discharge overtemperature protection recovery
+    charge_undertemperature_protection:
+      name: BMS1 Charge undertemperature protection
+    charge_undertemperature_protection_recovery:
+      name: BMS1 Charge undertemperature protection recovery
+    mosfet_overtemperature_protection:
+      name: BMS1 MOSFET overtemperature protection
+    mosfet_overtemperature_protection_recovery:
+      name: BMS1 MOSFET overtemperature protection recovery
+
+button:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    retrieve_settings:
+      name: BMS1 Retrieve settings
+    retrieve_device_info:
+      name: BMS1 Retrieve device info
+
+text_sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: bms1
+    errors:
+      name: BMS1 Errors
+    errors_bitmask_hex:
+      name: BMS1 Errors bitmask
+    total_runtime_formatted:
+      name: BMS1 Total runtime formatted

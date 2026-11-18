@@ -1,0 +1,12 @@
+backups/
+__pycache__/
+*.pyc
+voice_test_cache/
+voice_rec/*.wav
+voice_rec/list.txt
+.venv-whisper/
+voice_rec/say_check/
+.venv-tts/
+voice_rec/tts_cmp/*.mp3
+voice_rec/tts_cmp/ab_1113/
+.DS_Store

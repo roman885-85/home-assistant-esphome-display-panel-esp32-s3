@@ -1,0 +1,21 @@
+backup/
+esphome/.esphome/
+# секрети прошивки — лише локально (зразок: esphome/secrets.example.yaml)
+esphome/secrets.yaml
+__pycache__/
+*.pyc
+.venv/
+build.log
+shots/*.bmp
+firmware/
+logs/
+tools/.panel_settings_before.json
+captures/
+tools/voice_pack/build/
+tools/voice_pack_build.log
+tools/media_test/build/
+.DS_Store
+tools/*/build/
+tools/voice_pack/demo/*.wav
+tools/voice_pack/demo/demo[2-9].mp3
+tools/voice_pack/demo/list.txt

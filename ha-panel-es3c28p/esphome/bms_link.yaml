@@ -1,0 +1,195 @@
+# Зв'язок із BMS — видно, що панель робить (власник 03.11: «не видно чтобы дисплей пытался переподключиться к bms»).
+# JK BMS тримає лише одне підключення Bluetooth і, поки з кимось з'єднана, не оголошує себе. Тож:
+#  - оголошення чути (недавно) → BMS поруч і вільна, панель підключається;
+#  - не чути довго → BMS тримає інший пристрій (03.11 — старий міст jk-bms на ESP32-C3, 192.168.1.88) або вона далеко.
+# Стан клієнта, спроби, сигнал — на картці «BMS не на зв'язку», у рядку стану (значок Bluetooth) і в HA.
+
+globals:
+  - id: bms_adv_ms     # коли востаннє чули оголошення BMS (millis), 0 — ще не чули
+    type: uint32_t
+    initial_value: "0"
+  - id: bms_adv_rssi
+    type: int
+    initial_value: "0"
+  - id: bms_tries      # спроб підключення з останнього вдалого
+    type: int
+    initial_value: "0"
+  - id: bms_prev_st
+    type: int
+    initial_value: "-1"
+  - id: bms_ok_ms      # коли BMS востаннє була на зв'язку (millis), 0 — ще не була
+    type: uint32_t
+    initial_value: "0"
+  - id: bms_est_ms     # коли з'єднання стало ESTABLISHED (millis), 0 — не з'єднано; параметри — через 6 с (ble_tune.h)
+    type: uint32_t
+    initial_value: "0"
+  - id: bms_relaxed
+    type: bool
+    initial_value: "false"
+  - id: bms_tx_set     # потужність передавача +20 дБм виставлено (ble_tune.h), щойно контролер Bluetooth запрацював
+    type: bool
+    initial_value: "false"
+  # Пауза між підключеннями (08.11, власник: «при каждом обращении к БМС производится писк»): JK BMS пищить на кожну команду,
+  # а кожне підключення — дві команди (відомості про пристрій і запит комірок; автор jk_bms_ble: «This cannot be avoided»).
+  # Сигнал BMS у панелі −90…−99 дБм — межа Bluetooth: за 30 год 131 обрив, 78 з'єднань трималися менше хвилини (вдень —
+  # Wi-Fi і люди в квартирі), і кожне нове — писк. Тепер після з'єднання, що протрималось < 3 хв, панель не підключається
+  # одразу, а чекає 3 → 6 → 12 хв (або поки реклама BMS не стане сильнішою за −85 дБм); з'єднання ≥ 10 хв скидає паузу.
+  - id: bms_hold_until # до якого millis не підключатись (0 — без паузи)
+    type: uint32_t
+    initial_value: "0"
+  - id: bms_backoff    # рівень паузи: 0 — немає, 1..4 — 3/6/12/12 хв
+    type: int
+    initial_value: "0"
+  - id: bms_est_start  # коли почалось поточне з'єднання (millis), 0 — не з'єднано
+    type: uint32_t
+    initial_value: "0"
+
+esp32_ble_tracker:
+  on_ble_advertise:
+    - mac_address: ${bms1_mac}
+      then:
+        - lambda: |-
+            id(bms_adv_ms) = millis();
+            id(bms_adv_rssi) = x.get_rssi();
+
+text_sensor:
+  - platform: template
+    id: bms_link_state
+    name: "BMS: зв'язок"
+    icon: mdi:bluetooth-settings
+    entity_category: diagnostic
+    filters:
+      - lambda: return panel::utf8_fix(x);   # HA рве з'єднання на неправильному UTF-8 (10.11)
+
+button:
+  - platform: template
+    name: "BMS: перепідключити"
+    icon: mdi:bluetooth-connect
+    entity_category: diagnostic
+    on_press:
+      - script.execute: bms_reconnect
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          using esphome::esp32_ble_tracker::ClientState;
+          const int st = (int) id(bms1_client)->state();
+          if (!id(bms_tx_set) && esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) {
+            panel_ble::max_tx_power();
+            id(bms_tx_set) = true;
+            ESP_LOGI("bms_link", "передавач Bluetooth: +20 дБм (було +9)");
+          }
+          if (st == (int) ClientState::CONNECTING && id(bms_prev_st) != st) id(bms_tries)++;
+          // пауза між підключеннями (див. bms_hold_until)
+          {
+            const uint32_t now = millis();
+            const bool est = st == (int) ClientState::ESTABLISHED;
+            if (est && id(bms_est_start) == 0) id(bms_est_start) = now | 1;
+            if (est && id(bms_backoff) > 0 && now - id(bms_est_start) > 600000) {
+              ESP_LOGI("bms_link", "з'єднання тримається 10 хв — паузу скинуто");
+              id(bms_backoff) = 0;
+            }
+            if (!est && id(bms_est_start) != 0) {   // з'єднання щойно обірвалось
+              const uint32_t lasted = now - id(bms_est_start);
+              id(bms_est_start) = 0;
+              if (lasted < 180000) {
+                if (id(bms_backoff) < 4) id(bms_backoff)++;
+                // не довше 12 хв: у HA «Плата BMS пропала» — після 15 хв без даних (mk_automations.py, notify_bms_link)
+                static const uint32_t mins[] = {0, 3, 6, 12, 12};
+                id(bms_hold_until) = (now + mins[id(bms_backoff)] * 60000UL) | 1;
+                id(bms1_client)->set_enabled(false);
+                ESP_LOGW("bms_link", "з'єднання протрималось %u с — пауза %u хв, щоб BMS не пищала частими підключеннями",
+                         (unsigned) (lasted / 1000), (unsigned) mins[id(bms_backoff)]);
+              }
+            }
+            if (id(bms_hold_until) != 0) {
+              const bool strong = id(bms_adv_ms) != 0 && now - id(bms_adv_ms) < 5000 && id(bms_adv_rssi) > -85;
+              if ((int32_t) (now - id(bms_hold_until)) >= 0 || strong) {
+                ESP_LOGI("bms_link", "пауза скінчилась (%s) — підключаюсь", strong ? "сильний сигнал" : "час");
+                id(bms_hold_until) = 0;
+                id(bms1_client)->set_enabled(true);
+              }
+            }
+          }
+          if (st == (int) ClientState::ESTABLISHED) {
+            id(bms_ok_ms) = millis();
+            id(bms_tries) = 0;
+            if (id(bms_est_ms) == 0) id(bms_est_ms) = millis();
+            // після того, як ESPHome сам виставить свої параметри (по завершенні пошуку служб), — свої, стійкіші
+            // ble_tune.h: зміна параметрів з'єднання з нашого боку зупиняла кадри JK BMS (03.11) — поки вимкнено,
+            // перевіряється командами консолі «ble tx» / «ble timeout N»
+          } else {
+            id(bms_est_ms) = 0;
+            id(bms_relaxed) = false;
+          }
+          id(bms_prev_st) = st;
+      - script.execute: draw_bms_link
+
+script:
+  - id: bms_reconnect
+    mode: single
+    then:
+      - lambda: |-
+          id(bms_tries) = 0;
+          id(bms_hold_until) = 0;   // кнопка «Перепідключити» — без паузи
+          id(bms_backoff) = 0;
+          id(bms1_client)->set_enabled(false);
+      - delay: 1500ms
+      - lambda: id(bms1_client)->set_enabled(true);
+
+  - id: draw_bms_link
+    mode: restart
+    then:
+      - lambda: |-
+          using esphome::esp32_ble_tracker::ClientState;
+          const ClientState st = id(bms1_client)->state();
+          const bool data = id(b1_online).has_state() && id(b1_online).state;
+          const uint32_t now = millis();
+          const bool heard = id(bms_adv_ms) != 0;
+          const uint32_t adv_s = heard ? (now - id(bms_adv_ms)) / 1000 : 0;
+          auto ago = [](uint32_t s) -> std::string {
+            if (s < 60) return str_sprintf("%u с", (unsigned) s);
+            if (s < 3600) return str_sprintf("%u хв", (unsigned) (s / 60));
+            return str_sprintf("%u год", (unsigned) (s / 3600));
+          };
+          // 0 — на зв'язку, 1 — підключаюсь, 2 — поруч, чекаю, 3 — не чути, 4 — пауза (слабкий сигнал, щоб не пищала),
+          // 5 — шукаю (09.11, Р6: після запуску Bluetooth щойно почав слухати — червоне «не чути» з підказкою «її тримає
+          // інший пристрій» першу хвилину вводило в оману; «не чути» — лише якщо за 90 с від запуску так і не почули)
+          int k;
+          if (data && (st == ClientState::ESTABLISHED || st == ClientState::CONNECTED)) k = 0;
+          else if (id(bms_hold_until) != 0) k = 4;
+          else if (st == ClientState::CONNECTING || st == ClientState::DISCOVERED || st == ClientState::CONNECTED || st == ClientState::ESTABLISHED) k = 1;
+          else if (heard && adv_s < 20) k = 2;
+          else if (!heard && now < 90000) k = 5;
+          else k = 3;
+          // картка — таблицею (власник 05.11): сигнал, спроби, коли була на зв'язку; підказка — лише коли не чути
+          std::string head;
+          uint32_t col;
+          if (k == 0) { head = "BMS на зв’язку"; col = ${c_green}; }
+          else if (k == 1) { head = "Підключаюсь до BMS…"; col = ${c_yellow}; }
+          else if (k == 2) { head = "BMS поруч — підключаюсь"; col = ${c_yellow}; }
+          else if (k == 4) { head = "BMS: пауза — слабкий сигнал"; col = ${c_yellow}; }
+          else if (k == 5) { head = "Шукаю BMS…"; col = ${c_yellow}; }
+          else { head = "BMS не чути"; col = ${c_red}; }
+          const std::string r1 = heard ? str_sprintf("%d дБм, %s тому", id(bms_adv_rssi), ago(adv_s).c_str()) : std::string("ще не було");
+          const std::string r2 = id(bms_tries) > 0 ? str_sprintf("%d", id(bms_tries)) : std::string("—");
+          const std::string r3 = id(bms_ok_ms) != 0 ? ago((now - id(bms_ok_ms)) / 1000) + " тому" : std::string("—");
+          // підказка — до двох рядків картки (≈ 50 знаків; 08.11 знімок: «…або вона зада» обрізалось)
+          const char *hint = k == 3 ? "Її тримає інший пристрій (телефон?) або вона далеко"
+                                    : (k == 4 ? "Зв'язок рветься — чекаю, щоб BMS не пищала" : "");
+          static const char *const names[] = {"на зв'язку", "підключаюсь", "поруч, чекаю", "не чути", "пауза (слабкий сигнал)", "шукаю"};
+          if (id(bms_link_state).state != names[k]) id(bms_link_state).publish_state(names[k]);
+          // рядок стану: значок Bluetooth, лише коли BMS не на зв'язку (блимає, поки підключаюсь)
+          pui::hide(pui::T_IC_BT, k == 0);
+          pui::txt(pui::T_IC_BT, k == 3 ? "\U000F00B2" : "\U000F00AF");
+          pui::col(pui::T_IC_BT, k == 3 ? ${c_red} : ${c_yellow});
+          pui::pulse(pui::T_IC_BT, k == 1 || k == 2 || k == 5, 60, 500);   // пауза (4) — без блимання
+          // картка на сторінці BMS (модель оновлюється завжди — малює її лише видима сторінка)
+          pui::txt(pui::T_BO_HEAD, head);
+          pui::col(pui::T_BO_HEAD, col);
+          pui::txt(pui::T_BO_R1, r1);
+          pui::txt(pui::T_BO_R2, r2);
+          pui::txt(pui::T_BO_R3, r3);
+          pui::txt(pui::T_BO_HINT, hint);
+          pui::flag(pui::F_BO_SPIN, k == 1 || k == 2 || k == 5);

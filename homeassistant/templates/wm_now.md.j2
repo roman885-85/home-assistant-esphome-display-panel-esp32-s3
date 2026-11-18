@@ -1,0 +1,25 @@
+{%- set st = states('sensor.wm_state') -%}
+{%- set on = is_state('binary_sensor.washing_machine_status', 'on') -%}
+{%- set left = states('sensor.washing_machine_remaining_time') | int(0) -%}
+{%- set end = states('sensor.washing_machine_end_time') -%}
+{%- set start = states('sensor.washing_machine_start_time') -%}
+{%- set prog = states('sensor.wm_program') -%}
+{%- set t = states('sensor.washing_machine_temperature') -%}
+{%- set spin = states('sensor.washing_machine_spin_speed') -%}
+{%- set rinse = states('sensor.washing_machine_remaining_rinse_iterations') | int(0) -%}
+{%- set pr = states('sensor.wm_progress') -%}
+## {{ st }}
+
+| Що | Зараз |
+|:--|:--|
+{% if on or left > 0 -%}
+| Програма | **{{ prog }}**{% if is_number(t) and t | float > 0 %}, {{ t | int }} °C{% endif %}{% if is_number(spin) and spin | int > 0 %}, віджим {{ spin | int }} об/хв{% endif %} |
+{% if left > 0 %}| Залишилось | **{% if left >= 60 %}{{ left // 60 }} год {{ left % 60 }} хв{% else %}{{ left }} хв{% endif %}**{% if as_datetime(end) %} — завершить о **{{ as_local(as_datetime(end)).strftime('%H:%M') }}**{% endif %} |
+{% endif %}{% if is_number(pr) %}| Виконано | **{{ pr }} %**{% if as_datetime(start) %}, почалося о {{ as_local(as_datetime(start)).strftime('%H:%M') }}{% endif %} |
+{% endif %}{% if rinse > 0 %}| Полоскань ще | {{ rinse }} |
+{% endif %}
+{%- else -%}
+| Остання програма | **{{ prog }}** |
+| Завершилась | {% if as_datetime(end) %}{{ as_local(as_datetime(end)).strftime('%H:%M %d.%m') }}{% elif states.binary_sensor.washing_machine_status %}машина вимкнулась о {{ as_local(states.binary_sensor.washing_machine_status.last_changed).strftime('%H:%M %d.%m') }}{% else %}—{% endif %} |
+| Витрачено за цикл | {{ states('sensor.washing_machine_current_electricity_used') }} кВт·год, {{ states('sensor.washing_machine_current_water_used') | int(0) }} л води |
+{%- endif %}

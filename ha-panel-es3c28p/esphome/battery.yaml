@@ -1,0 +1,296 @@
+# 15.11.2026 (власник: «подключен аккумулятор к модулю, добавь поддержку аккумулятора: отображение заряда и отключение
+# отображения, если он не используется (все уже есть в радио — БЕРИ ОТ ТУДА КОД)»). Код ПОТУЖНОГО РАДІО — panel_battery.h
+# (виміри, заряд, заряджання), components/pui (значок у рядку стану), components/m2menu (меню «Екран» і «Про пристрій»).
+# На панелі «батарея» — це батарея дому (BMS), тож тут «акумулятор панелі».
+#
+# 15.11 — сон при розряді (власник: «при заряде ниже 2 процентов, производить автоматическое отключение панели в глубокий
+# спящий режим и не включать, пока не начнется зарядка. если коснуться экрана при разряженной батарее, отобразить на
+# экране значек разряженного аккумулятора с яркостью 20 процентов в течении 5 секунд и снова отключить … чтобы при
+# севшем аккумуляторе не происходило циклического перезапуска устройства и оно не испортилось»): components/lowbat_guard
+# (правила й перевірка на Mac — lowbat_logic.h, tools/lowbattest). Тут — вимикач, звіт, рішення в роботі, сценарій сну.
+# Після повної зарядки (4,17 В — власник) замість акумулятора з блискавкою — значок USB.
+
+lowbat_guard:
+  id: lb_guard   # не «lowbat»: так зветься простір імен правил (lowbat_logic.h) — у main.cpp було б два «lowbat»
+
+globals:
+  - id: bat_trace      # 16.11 (Т165): консоль «bat trace 1|0» — секундні середні акумулятора в журнал
+    type: bool
+    initial_value: "false"
+  - id: lowbat_going   # сценарій сну вже йде (не запускати вдруге)
+    type: bool
+    initial_value: "false"
+
+switch:
+  # вимикач сну при розряді: стан — у власному записі NVS компонента (його читає перевірка на старті, ще до решти прошивки)
+  - platform: template
+    id: set_lowbat
+    name: "Акумулятор панелі: сон при розряді"
+    icon: mdi:sleep
+    entity_category: config
+    # DISABLED — на старті не чіпати: типово шаблонний вимикач робить turn_off() (ALWAYS_OFF), а це тут — запис «вимкнено»
+    # у NVS (так і сталося 18:35 після першої прошивки)
+    restore_mode: DISABLED
+    lambda: return lowbat_guard::enabled();
+    turn_on_action:
+      - lambda: lowbat_guard::set_enabled(true);
+    turn_off_action:
+      - lambda: lowbat_guard::set_enabled(false);
+  # радіо: «Батарея на екрані» (сторінка «Розробник», noBat). Без акумулятора зарядник тримає на виході ~4,1 В — сам значок
+  # не зникне; тоді його ховають тут (меню «Екран» → «Акумулятор панелі» або HA)
+  - platform: template
+    id: set_bat_sb
+    name: "Акумулятор панелі: значок"
+    icon: mdi:battery
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - script.execute: bat_draw
+    on_turn_off:
+      - script.execute: bat_draw
+
+sensor:
+  # АЦП на IO9 через дільник 1:2 (TP4054): відлік кожні 250 мс, 16 відліків = 4 с (як _batLoop радіо); у HA не йде
+  - platform: adc
+    id: bat_adc
+    pin: 9
+    attenuation: 12db
+    update_interval: 250ms
+    internal: true
+    on_value:
+      - lambda: |-
+          static bool first = true;
+          if (first) {
+            first = false;
+            // прокинулась від зарядника — заряджання вже відоме (інакше за хвилину знову заснула б на щойно підключеній банці)
+            if (lowbat_guard::woke_on_charge()) panel_bat::assume_charging();
+            const auto &r = lowbat_guard::report();
+            id(lowbat_report).publish_state(r.empty() ? std::string("не спала (з останнього запуску)") : r);
+          }
+          const bool chg = panel_bat::feed(x, millis());
+          // 16.11 (Т165): консоль «bat trace 1» — кожне секундне середнє в журнал (підбір порогів за справжніми підключеннями)
+          if (panel_bat::st().fast_new) {
+            auto &bs = panel_bat::st();
+            bs.fast_new = false;
+            if (id(bat_trace))
+              ESP_LOGI("bat", "секунда: %u мВ (Δ %+d), живлення %s%s, кандидат %d, змін %u", (unsigned) bs.fast_mv,
+                       (int) bs.fast_d, bs.power ? "є" : "немає", bs.busy ? ", звук" : "", (int) bs.f_cand,
+                       (unsigned) bs.fast_changes);
+          }
+          if (chg) {
+            // 16.11 (власник: «после прошивки и перезапуска не определяет подключённую зарядку»): перший підрахунок після
+            // програмного перезапуску — живлення ззовні було, а напруга не впала (кабель не висмикнули) — заряджання триває.
+            // Раніше його видно було лише зі стрибка напруги при підключенні чи з ходу за 5 хв.
+            static bool restored = false;
+            if (!restored) {
+              restored = true;
+              uint16_t mv0 = 0;
+              bool full0 = false;
+              if (lowbat_guard::power_before_restart(mv0, full0) && panel_bat::st().mv + 60 >= mv0) {
+                panel_bat::assume_charging();
+                ESP_LOGI("bat", "живлення ззовні було до перезапуску (%u мВ, зараз %u мВ) — заряджання триває", (unsigned) mv0,
+                         (unsigned) panel_bat::st().mv);
+              }
+            }
+            lowbat_guard::remember_power(panel_bat::st().power, panel_bat::st().full, panel_bat::st().mv);
+            id(bat_draw).execute();   // шаблонний binary_sensor «Panel external power» сам перевіряє лямбду щоциклу — у HA одразу
+            static lowbat::Run run;
+            const auto &s = panel_bat::st();
+            // 15.11 23:4x: живлення ззовні для рішення — лише кадри USB комп'ютера (s.host), не здогадка з напруги
+            // (lowbat_logic.h, on_tick); above — чи було під навантаженням більше 2 % (хибне «пробудження від зарядки»)
+            const bool go = lowbat::on_tick(run, millis(), lowbat_guard::enabled(), s.mv, s.pct, s.host);
+            if (run.above) lowbat_guard::seen_above();
+            if (go && !id(lowbat_going)) id(lowbat_sleep).execute(0);
+          }
+  # у HA — раз на хвилину (та сама назва, що в колишнього датчика АЦП: сутність та сама, історія не губиться)
+  - platform: template
+    name: Panel battery voltage
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: |-
+      const auto &s = panel_bat::st();
+      return s.mv ? s.mv / 1000.0f : NAN;
+  - platform: template
+    name: Panel battery level
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: |-
+      const auto &s = panel_bat::st();
+      return s.mv >= 2800 ? (float) s.pct : NAN;
+
+binary_sensor:
+  # живлення ззовні (зарядний блок чи комп'ютер): з напруги й кадрів USB, як у радіо (onPower)
+  - platform: template
+    id: bat_ext_power
+    name: Panel external power
+    device_class: power
+    entity_category: diagnostic
+    lambda: |-
+      return panel_bat::st().evals ? panel_bat::st().power : false;
+
+script:
+  # стан акумулятора → значок у рядку стану (кожні 4 с і коли перемкнули вимикач)
+  - id: bat_draw
+    mode: queued
+    max_runs: 3
+    then:
+      - lambda: |-
+          const bool on = id(set_bat_sb).state;
+          const auto &s = panel_bat::st();
+          pui::battery(panel_bat::shown(on), s.pct, s.power, panel_bat::low(on), panel_bat::charged());
+
+  # Вимкнення при розряді (і перевірки: test_n > 0 — стільки пробуджень по 20 с, на 2-му значок, наприкінці анімація зарядки
+  # й перезапуск у прошивку; test_n = −1 — за справжніми правилами: лише дотик — без зарядки значок, на зарядці анімація й
+  # запуск; не пізніше ніж за 10 хв увімкнеться сама). Перед вимкненням 2 с — той самий значок на весь екран з яскравістю
+  # 20 %; у HA — подія (не для перевірок). 16.11: поріг 5 % (власник: «измени отключения при 5 процентах»).
+  - id: lowbat_sleep
+    mode: single
+    parameters:
+      test_n: int
+    then:
+      - lambda: |-
+          id(lowbat_going) = true;
+          const auto &s = panel_bat::st();
+          ESP_LOGW("lowbat", "%s: %u мВ, %d %%", test_n ? "перевірка сну при розряді" : "акумулятор сів — засинаю",
+                   (unsigned) s.mv, (int) s.pct);
+          // Т170, крок 2: чорна скринька (на карту дописується перед самим сном — bb_sync нижче)
+          id(sdcard)->bb_add(test_n ? "сон при розряді (перевірка)" : "сон: акумулятор панелі сів",
+                             str_sprintf("%u мВ, %d %%", (unsigned) s.mv, (int) s.pct).c_str());
+      - if:
+          condition:
+            lambda: return test_n == 0;
+          then:
+            - if:
+                condition:
+                  api.connected:
+                then:
+                  - homeassistant.event:
+                      event: esphome.panel_lowbat_sleep
+                      data:
+                        mv: !lambda return to_string((int) panel_bat::st().mv);
+                        pct: !lambda return to_string((int) panel_bat::st().pct);
+      - if:
+          condition:
+            lambda: return id(radio_on);
+          then:
+            - script.execute: radio_off
+      - light.turn_off:
+          id: rgb_led
+          transition_length: 0s
+      - lambda: |-
+          m2menu::close_now();
+          pui::msg_hide();
+          pui::lowbat_screen(true);
+          auto c = id(backlight).turn_on();
+          c.set_brightness(lowbat::ICON_BRIGHT);
+          c.set_transition_length(0);
+          c.perform();
+          id(cur_bl) = lowbat::ICON_BRIGHT;
+      - delay: 2s
+      - lambda: |-
+          id(sdcard)->bb_sync(1500);   // Т170, крок 2: черга чорної скриньки — на карту до сну
+          pui::lcd_off();
+          const auto &s = panel_bat::st();
+          lowbat_guard::sleep_now(test_n ? lowbat::R_TEST : lowbat::R_RUN, s.mv, (uint8_t) (test_n > 0 ? test_n : 0),
+                                  test_n > 0 ? 20 : 0, id(bus_i2c), test_n < 0 ? 600 : 0);
+
+  # «Вимкнути панель» (15.11, власник: «в настройки добавь кнопку отключения, которая переводит устройство в глубокий сон
+  # и отзывается только на касание дисплея для включения»): меню «Налаштування» → «Вимкнути панель» (з підтвердженням), HA —
+  # кнопка «Панель: вимкнути (до дотику)». Вікно на 2 с — що буде й як увімкнути, далі те саме гасіння, що й сон при розряді.
+  # test_s > 0 — перевірка без рук: ще й таймер (консоль «poweroff test»)
+  - id: power_off
+    mode: single
+    parameters:
+      test_s: int
+    then:
+      - lambda: |-
+          ESP_LOGW("power", "вимкнення панелі%s", test_s ? " (перевірка)" : "");
+          id(sdcard)->bb_add(test_s ? "вимкнення (перевірка)" : "вимкнення: сон до дотику", "");   // Т170, крок 2
+      - if:
+          condition:
+            lambda: return id(radio_on);
+          then:
+            - script.execute: radio_off
+      - light.turn_off:
+          id: rgb_led
+          transition_length: 0s
+      - lambda: |-
+          m2menu::close_now();
+          pui::msg("Вимикаюсь", "Щоб увімкнути — торкніться екрана", false);
+      - delay: 2500ms
+      - lambda: |-
+          id(sdcard)->bb_sync(1500);   // Т170, крок 2: черга чорної скриньки — на карту до сну
+          pui::lcd_off();
+          lowbat_guard::power_off(id(bus_i2c), (uint8_t) test_s);
+
+  # Перевірка вигляду анімації зарядки (консоль «lowbat charge show»): як на пробудженні від зарядки — 20 %, поділки по
+  # одній кожні 0,3 с, 3,6 с; знімок по мережі (той самий малюнок, що без прошивки: lowbat_logic.h CHG_SEG, BOLT)
+  - id: lowbat_charge_show
+    mode: restart
+    then:
+      - lambda: |-
+          pui::charge_screen(0);
+          auto c = id(backlight).turn_on();
+          c.set_brightness(lowbat::ICON_BRIGHT);
+          c.set_transition_length(0);
+          c.perform();
+          id(cur_bl) = lowbat::ICON_BRIGHT;
+      - repeat:
+          count: 12
+          then:
+            - delay: 300ms
+            - lambda: |-
+                pui::charge_screen((int) ((iteration + 1) % (lowbat::CHG_SEGS + 1)));
+      - delay: 300ms
+      - lambda: |-
+          pui::charge_screen(-1);
+          id(cur_bl) = -1.0f;
+          id(bl_fast) = true;
+          id(bl_apply).execute();
+
+  # Перевірка вигляду (консоль «lowbat show»): значок на весь екран, 20 %, 5 с — як на дотик уві сні; знімок по мережі
+  - id: lowbat_show
+    mode: restart
+    then:
+      - lambda: |-
+          pui::lowbat_screen(true);
+          auto c = id(backlight).turn_on();
+          c.set_brightness(lowbat::ICON_BRIGHT);
+          c.set_transition_length(0);
+          c.perform();
+          id(cur_bl) = lowbat::ICON_BRIGHT;
+      - delay: 5s
+      - lambda: |-
+          pui::lowbat_screen(false);
+          id(cur_bl) = -1.0f;
+          id(bl_fast) = true;
+          id(bl_apply).execute();
+
+button:
+  # 15.11: «Вимкнути панель» з HA — увімкнути лише дотиком до екрана
+  - platform: template
+    name: "Панель: вимкнути (до дотику)"
+    icon: mdi:power
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: power_off
+          test_s: 0
+
+text_sensor:
+  # що було уві сні через розряд (після пробудження; HA, журнал)
+  - platform: template
+    id: lowbat_report
+    name: "Акумулятор панелі: сон"
+    icon: mdi:sleep
+    entity_category: diagnostic
+    update_interval: never

@@ -1,0 +1,9 @@
+{
+  // Рекомендовані розширення VS Code для налаштувань Home Assistant цього дому
+  "recommendations": [
+    "keesschollaart.vscode-home-assistant", // Home Assistant: підказки сутностей і служб у YAML (потрібна адреса й токен HA)
+    "redhat.vscode-yaml",                   // YAML
+    "ms-python.python",                     // Python: tools/*.py і свої інтеграції custom_components/*
+    "yzhang.markdown-all-in-one"            // Markdown: ЖУРНАЛ, ЗАДАЧІ, ВИМОГИ, docs/*
+  ]
+}

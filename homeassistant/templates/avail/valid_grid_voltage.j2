@@ -1,0 +1,6 @@
+{#- Доступність для sensor.inv_grid_voltage: той самий шаблон valid_grid_voltage.j2 дав значення. -#}
+{%- set v -%}
+{#- Перевірене значення: grid_voltage інвертора в межах 0…300 V, інакше — немає значення. -#}
+{%- set v = states('sensor.anenji_4200_protocol_1_grid_voltage') -%}
+{%- if is_number(v) and 0 <= v | float <= 300 -%}{{ v | float }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

@@ -1,0 +1,11 @@
+# Схема extram_bss (esp_wifi/linker.lf): .bss і COMMON об'єкта → .ext_ram.bss (PSRAM, обнуляється при запуску).
+# Потрібно CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y (а для нього — psram: ignore_not_found: false).
+# Лишаються у внутрішній: стек головного циклу й App (core, application), модель і кеш екрана (pui, pui_text, m2ui) —
+# їх щокадру читає задача дисплея.
+[mapping:panel_src_extram]
+archive: libsrc.a
+entries:
+    * (default)
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        main (extram_bss)
+        panel_pages (extram_bss)

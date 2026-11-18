@@ -1,0 +1,10 @@
+{#- Споживання квартири зараз, Вт: усе, що ввімкнено в квартирі, — лінії поза інвертором (автомат мінус те, що бере
+    інвертор) плюс навантаження на виході інвертора. Без заряду батареї й власних втрат інвертора.
+    Автомат на вводі — Tuya Local, наживо кожні 2–4 с (sensor.grid_import_power). Без мережі автомат без живлення —
+    тоді квартира = вихід інвертора від батареї. Доступність — house_power.avail.j2. -#}
+{%- set l = states('sensor.inverter_load_power') | float(0) -%}
+{%- if is_state('binary_sensor.grid_available', 'on') -%}
+{{ ([states('sensor.grid_import_power') | float(0) - states('sensor.inv_grid_power') | float(0), 0] | max + l) | round(0) | int }}
+{%- else -%}
+{{ l | round(0) | int }}
+{%- endif -%}

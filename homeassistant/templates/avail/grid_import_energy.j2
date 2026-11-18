@@ -1,0 +1,5 @@
+{#- Доступність для sensor.grid_import_energy: лічильник автомата — додатне число, або є останнє показання (власний
+    стан чи last_valid_state добового лічильника). -#}
+{{ states('sensor.breaker_energy') | float(0) > 0
+   or (this is defined and this.state | float(0) > 0)
+   or state_attr('sensor.grid_import_energy_today', 'last_valid_state') | float(0) > 0 }}

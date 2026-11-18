@@ -1,0 +1,82 @@
+# 18.11.2026 (Т170, крок 5; власник: «дальше медиатека»): медіатека на карті — аудіокниги й музика тим самим плеєром, що й
+# радіо (ПРОПОЗИЦІЇ п. 4: «слухати офлайн у блекаут, із закладкою «де зупинились»; той самий плеєр, що й радіо»).
+#
+#  - файл із карти — «станція» радіо з адресою file:///sd/тека/файл.mp3 (components/audio: читання з карти через VFS), тож
+#    і гучність радіо, і обробка звуку, і повернення після оголошень — ті самі (сторож радіо, voice_duplex.yaml);
+#  - тека — список: файл дограв — наступний; «‹ ›» на «Радіо» — попередній / наступний; кінець теки — тиша;
+#  - аудіокниги (тека в «Аудіокниги»): закладка «де зупинились» — файл і байт (кожні 30 с, на «стоп» і перед оголошенням;
+#    на карті panel/cache/marks.tsv) — у теці книги першим рядком «Продовжити …»; MP3 продовжується з того місця (на кілька
+#    секунд раніше: що вже прочитано наперед), FLAC — з початку файлу;
+#  - перебило оголошення — після нього файл іде далі з того самого місця, а не спочатку.
+
+globals:
+  - id: media_on       # «станція» — файл із карти (а не радіостанція)
+    type: bool
+    initial_value: 'false'
+  - id: media_dir      # тека списку (від кореня карти: «/Аудіокниги/Кобзар»)
+    type: std::string
+  - id: media_files    # файли теки по порядку (назви)
+    type: std::vector<std::string>
+  - id: media_idx
+    type: int
+    initial_value: '0'
+  - id: media_book     # тека в «Аудіокниги» — закладки
+    type: bool
+    initial_value: 'false'
+  - id: media_mark_ms  # коли востаннє записано закладку (кожні 30 с, поки грає)
+    type: uint32_t
+    initial_value: '0'
+  - id: media_pct      # останній показаний хід файлу, % (і коли стоїть)
+    type: int
+    initial_value: '-1'
+
+script:
+  # грати файл idx списку з байта offset (≤ 0 — з початку)
+  - id: media_start
+    mode: queued
+    parameters:
+      idx: int
+      offset: int   # «off» YAML читає як «ні» (false)
+    then:
+      - lambda: |-
+          auto &f = id(media_files);
+          if (idx < 0 || idx >= (int) f.size()) return;
+          id(media_idx) = idx;
+          id(media_on) = true;
+          id(media_book) = id(media_dir).rfind("/Аудіокниги/", 0) == 0;
+          id(media_pct) = -1;
+          std::string name = f[idx];
+          const size_t dot = name.rfind('.');
+          if (dot != std::string::npos && dot > 0) name.resize(dot);
+          const std::string url = "file:///sd" + id(media_dir) + "/" + f[idx] + (offset > 0 ? "#o=" + to_string(offset) : std::string());
+          ESP_LOGI("media", "медіатека: %d з %u — «%s»%s", idx + 1, (unsigned) f.size(), name.c_str(),
+                   offset > 0 ? (" з байта " + to_string(offset)).c_str() : "");
+          id(radio_start).execute(url, name, false);
+  # список — з переліку теки, який щойно показувало меню «Медіатека» (лише файли, тим самим порядком)
+  - id: media_take_list
+    then:
+      - lambda: |-
+          auto *sd = id(sdcard);
+          auto &f = id(media_files);
+          f.clear();
+          id(media_dir) = sd->media_ls_dir();
+          panel_sd::PanelSd::MEnt e;
+          for (int i = 0; i < sd->media_count(); i++)
+            if (sd->media_item(i, e) && !e.dir) f.push_back(e.name);
+
+interval:
+  # закладка книги, поки грає (кожні 30 с), і хід файлу для картки «Радіо»
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (!id(media_on)) return;
+          const int64_t sz = audio::audio_file_size.load(), pos = audio::audio_file_pos.load();
+          // прочитане — попереду почутого на ~56 КБ (запас у кільці 24 КБ + буфер розбору 24 КБ + 1 с у динаміку): 17:47 при
+          // почутих 52 % картка писала «65 %»
+          if (id(radio_st) == 2 && sz > 0) id(media_pct) = (int) std::min<int64_t>(100, std::max<int64_t>(0, pos - 56 * 1024) * 100 / sz);
+          if (id(radio_st) == 2 && id(media_book) && millis() - id(media_mark_ms) > 30000) {
+            id(media_mark_ms) = millis();
+            auto &f = id(media_files);
+            if (id(media_idx) >= 0 && id(media_idx) < (int) f.size())
+              id(sdcard)->media_mark(id(media_dir), f[id(media_idx)], std::max<int64_t>(0, pos - 80 * 1024));
+          }

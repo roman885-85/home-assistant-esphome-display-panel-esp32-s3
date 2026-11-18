@@ -1,0 +1,3 @@
+{#- Перевірене значення: battery_voltage інвертора в межах 15…30 V, інакше — немає значення. -#}
+{%- set v = states('sensor.anenji_4200_protocol_1_battery_voltage') -%}
+{%- if is_number(v) and 15 <= v | float <= 30 -%}{{ v | float }}{%- else -%}{{ none }}{%- endif -%}

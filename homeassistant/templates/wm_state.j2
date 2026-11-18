@@ -1,0 +1,17 @@
+{#- Стан пральної машини словами: вимкнена / пауза / помилка / фаза прання / завершено. -#}
+{%- set phases = {"0": "Готова", "1": "Прання", "2": "Прання", "3": "Віджим", "4": "Полоскання", "5": "Полоскання", "6": "Полоскання", "7": "Сушіння", "8": "Сушіння", "9": "Пара", "10": "Готова", "11": "Віджим", "12": "Зважування", "13": "Зважування", "14": "Прання", "15": "Прання", "16": "Прання", "17": "Полоскання", "18": "Полоскання", "19": "Відкладений старт", "20": "Обертання", "24": "Освіження", "25": "Прання", "26": "Нагрів", "27": "Прання"} -%}
+{%- set on = is_state('binary_sensor.washing_machine_status', 'on') -%}
+{%- set err = states('sensor.washing_machine_error') -%}
+{%- set ph = states('sensor.washing_machine_program_phase') -%}
+{%- set left = states('sensor.washing_machine_remaining_time') | int(0) -%}
+{%- if states('binary_sensor.washing_machine_status') in ['unavailable', 'unknown'] -%}Немає зв’язку
+{#- 14.11: код помилки — як на екрані машини, а не число застосунку hOn («Помилка 8000000000000»); таблиця — та сама, що в wm_error.j2 -#}
+{%- elif err not in ['00', '0', 'unknown', 'unavailable', ''] and err | int(-1, 16) != 0 -%}
+{%- set K = {44: 'E2 — дверцята не зачинені', 51: 'E4 — машина не набирає воду', 58: 'Unb — білизна лежить нерівно'} -%}
+{%- set v = err | int(-1, 16) -%}{%- set ns = namespace(out=[]) -%}
+{%- for b in range(0, 80) -%}{%- if v > 0 and (v // (2 ** b)) % 2 == 1 -%}{%- set ns.out = ns.out + [K.get(b, 'невідомий код (біт ' ~ b ~ ')')] -%}{%- endif -%}{%- endfor -%}
+{%- set j = ns.out | join('; ') -%}{{ ('Помилка: ' ~ j) if j.startswith('невідомий') else (('Помилка ' ~ j) if j else 'Помилка з невідомим кодом') }}
+{%- elif not on -%}Вимкнена
+{%- elif is_state('binary_sensor.washing_machine_paused', 'on') and left > 0 -%}Пауза
+{%- elif ph in ['0', '10'] and left == 0 -%}Завершено
+{%- else -%}{{ phases.get(ph, 'Працює (фаза ' ~ ph ~ ')') }}{%- endif -%}

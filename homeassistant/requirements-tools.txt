@@ -1,0 +1,5 @@
+# Інструменти tools/*.py працюють на стандартній бібліотеці Python 3.9+ (нічого ставити не треба).
+# Лише для аналізу звуку й записів голосу (tools/voice_*.py, bms_ab_coex.py тощо) — numpy:
+numpy
+# Розпізнавання записів на самому комп'ютері (tools/voice_rec_analyze.py) — окреме середовище .venv-whisper:
+#   python3 -m venv .venv-whisper && .venv-whisper/bin/pip install faster-whisper

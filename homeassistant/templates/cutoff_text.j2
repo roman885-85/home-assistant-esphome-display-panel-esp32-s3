@@ -1,0 +1,6 @@
+{#- Те саме коротко для панелі ES3C28P: «о 03:40», «о 03:40, завтра», «о 03:40, ср»; порожньо, коли не розряджається. -#}
+{%- set a = states('sensor.battery_cutoff_at') -%}
+{%- if a not in ['unknown', 'unavailable', 'none', ''] -%}{%- set t = as_local(as_datetime(a)) -%}
+{%- set d = (t.date() - now().date()).days -%}
+о {{ t.strftime('%H:%M') }}{{ '' if d == 0 else (', завтра' if d == 1 else ', ' ~ ['пн','вт','ср','чт','пт','сб','нд'][t.weekday()]) }}
+{%- else -%}{%- endif -%}

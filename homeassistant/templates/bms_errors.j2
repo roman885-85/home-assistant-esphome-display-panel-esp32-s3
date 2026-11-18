@@ -1,0 +1,21 @@
+{#- Помилки JK BMS українською, без «Modify password in time» (це нагадування BMS змінити пароль Bluetooth, а не
+    аварія). Невідомі — як є (англійською). Нічого не лишилось — «немає». BMS поза зв'язком — недоступно
+    (avail/bms_errors.j2). -#}
+{%- set src = states('sensor.jk_bms_errors') -%}
+{%- set tr = {'wire resistance': 'великий опір проводів', 'mos overtemperature': 'перегрів ключів', 'mosfet overtemperature': 'перегрів ключів',
+              'cell quantity mismatch': 'кількість комірок не збігається', 'cell count is not equal to settings': 'кількість комірок не збігається',
+              'current sensor anomaly': 'збій датчика струму', 'cell overvoltage': 'перенапруга комірки', 'battery overvoltage': 'перенапруга батареї',
+              'charge overcurrent': 'надструм заряду', 'charge overcurrent protection': 'надструм заряду', 'charge short circuit': 'коротке замикання при заряді',
+              'charge overtemperature': 'перегрів при заряді', 'charge undertemperature': 'надто холодно для заряду',
+              'internal communication error': 'внутрішній збій зв’язку BMS', 'cell undervoltage': 'недонапруга комірки',
+              'battery undervoltage': 'недонапруга батареї', 'discharge overcurrent': 'надструм розряду',
+              'discharge short circuit': 'коротке замикання при розряді', 'discharge overtemperature': 'перегрів при розряді',
+              'charge mos': 'несправний ключ заряду', 'discharge mos': 'несправний ключ розряду', 'gps disconnected': 'GPS від’єднано',
+              'discharge on failed': 'розряд не вмикається', 'battery over temperature': 'перегрів батареї', 'battery overtemperature': 'перегрів батареї',
+              'temperature sensor anomaly': 'збій датчика температури', 'plc module anomaly': 'збій модуля PLC'} -%}
+{%- set skip = ['modify password in time', 'offline', '', 'none'] -%}
+{%- set ns = namespace(o=[]) -%}
+{%- for w in src.replace(',', ';').split(';') -%}{%- set k = w | trim | lower -%}
+{%- if k not in skip -%}{%- set t = tr.get(k, w | trim) -%}{%- if t not in ns.o -%}{%- set ns.o = ns.o + [t] -%}{%- endif -%}{%- endif -%}
+{%- endfor -%}
+{{ (ns.o | join(', ') | capitalize) if ns.o else 'немає' }}

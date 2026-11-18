@@ -1,0 +1,6 @@
+{#- Доступність для sensor.inv_grid_power: той самий шаблон valid_grid_power.j2 дав значення. -#}
+{%- set v -%}
+{#- Перевірена потужність з мережі: −100…7000 Вт; малий від'ємний шум → 0. -#}
+{%- set v = states('sensor.anenji_4200_protocol_1_grid_power') -%}
+{%- if is_number(v) and -100 <= v | float <= 7000 -%}{{ [v | float, 0] | max | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

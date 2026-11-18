@@ -1,0 +1,11 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Outage schedule (YASNO)",
+        "description": "DTEK outage schedule for Dnipro from YASNO. Choose your group and grid operator on the Energy page afterwards."
+      }
+    },
+    "abort": {"already_configured": "Already configured"}
+  }
+}

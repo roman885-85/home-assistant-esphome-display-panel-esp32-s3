@@ -1,0 +1,9 @@
+{#- Доступність для sensor.wm_progress: той самий шаблон wm_progress.j2 дав значення. -#}
+{%- set v -%}
+{#- Скільки виконано, % — за часом початку і закінчення програми. -#}
+{%- set s = states('sensor.washing_machine_start_time') -%}
+{%- set e = states('sensor.washing_machine_end_time') -%}
+{%- if is_state('binary_sensor.washing_machine_status', 'on') and as_datetime(s) and as_datetime(e) and as_timestamp(e) > as_timestamp(s) -%}
+{{ [[((now().timestamp() - as_timestamp(s)) / (as_timestamp(e) - as_timestamp(s)) * 100) | round(0), 0] | max, 100] | min | int }}
+{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

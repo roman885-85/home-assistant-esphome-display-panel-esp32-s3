@@ -1,0 +1,8 @@
+{#- Доступність для sensor.battery_soc: той самий шаблон soc_combined.j2 дав значення. -#}
+{%- set v -%}
+{#- Заряд батареї: середнє за BMS (одна або дві плати), якщо на зв'язку; інакше — оцінка за напругою (калібрування 31.10.2026). Межі 0–100 %. -#}
+{%- set vals = [states('sensor.jk_bms_state_of_charge'), states('sensor.jk_bms_2_state_of_charge')] | select('is_number') | map('float') | select('>=', 0) | select('<=', 100) | list -%}
+{%- if vals -%}{{ (vals | sum / vals | length) | round(0) | int }}
+{%- elif is_number(states('sensor.battery_soc_estimate')) -%}{{ [[states('sensor.battery_soc_estimate') | int, 0] | max, 100] | min }}
+{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

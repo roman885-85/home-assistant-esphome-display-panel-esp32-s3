@@ -1,0 +1,6 @@
+{#- Обгортка (HA 2026.9 не приймає «none» від числового шаблону): значення — як у valid_grid_voltage.j2, «немає значення» — через доступність (avail/valid_grid_voltage.j2). -#}
+{%- set v -%}
+{#- Перевірене значення: grid_voltage інвертора в межах 0…300 V, інакше — немає значення. -#}
+{%- set v = states('sensor.anenji_4200_protocol_1_grid_voltage') -%}
+{%- if is_number(v) and 0 <= v | float <= 300 -%}{{ v | float }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{%- set v = v | trim -%}{{ v if v not in ['None', 'none', '', 'unknown', 'unavailable'] else 0 }}

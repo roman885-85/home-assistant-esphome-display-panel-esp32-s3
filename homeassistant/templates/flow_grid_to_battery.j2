@@ -1,0 +1,2 @@
+{#- Потік мережа → батарея, Вт: заряд батареї, коли є мережа. -#}
+{%- if is_state('binary_sensor.grid_available', 'on') -%}{{ states('sensor.battery_charge_power') | int(0) }}{%- else -%}0{%- endif -%}

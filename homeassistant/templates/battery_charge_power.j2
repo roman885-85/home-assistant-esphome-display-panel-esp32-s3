@@ -1,0 +1,3 @@
+{#- Потужність заряду батареї, Вт; межі 0–3500. -#}
+{%- set p = states('sensor.inv_battery_power') -%}
+{%- if is_number(p) -%}{{ [[p | float, 0] | max, 3500] | min | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}

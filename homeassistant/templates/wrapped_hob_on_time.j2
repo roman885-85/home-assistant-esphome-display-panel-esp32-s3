@@ -1,0 +1,5 @@
+{#- Обгортка (HA 2026.9 не приймає «none» від числового шаблону): значення — як у hob_on_time.j2, «немає значення» — через доступність (avail/hob_on_time.j2). -#}
+{%- set v -%}
+{#- Скільки хвилин плита працює (лише коли увімкнена). -#}
+{%- if is_state('binary_sensor.device_id_3_status', 'on') -%}{{ ((now() - states.binary_sensor.device_id_3_status.last_changed).total_seconds() / 60) | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{%- set v = v | trim -%}{{ v if v not in ['None', 'none', '', 'unknown', 'unavailable'] else 0 }}

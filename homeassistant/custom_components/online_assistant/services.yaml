@@ -1,0 +1,295 @@
+reminder_parse:
+  fields:
+    text:
+      required: true
+      example: "через 10 хвилин зняти чайник"
+      selector:
+        text:
+voice_history:
+  fields:
+    count:
+      example: 50
+      selector:
+        number:
+          min: 1
+          max: 400
+start_reauth:
+  fields:
+    entry_id:
+      example: "01J38SSF31FQW4H5CY4YWTZ2JD"
+      selector:
+        text:
+    domain:
+      example: "samsungtv"
+      selector:
+        text:
+tv_state:
+tv_source:
+  fields:
+    source:
+      required: true
+      example: "TV"
+      selector:
+        select:
+          options: ["TV", "HDMI1", "HDMI2", "HDMI3", "HDMI4", "AV", "COMPONENT"]
+tv_channel:
+  fields:
+    number:
+      required: true
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 999
+    remote:
+      example: "remote.ue40j6300"
+      selector:
+        entity:
+          domain: remote
+tv_keys:
+  fields:
+    keys:
+      required: true
+      example: "KEY_CHUP"
+      selector:
+        object:
+    check:
+      example: "change"
+      selector:
+        select:
+          options: ["none", "change"]
+    remote:
+      example: "remote.ue40j6300"
+      selector:
+        entity:
+          domain: remote
+telegram_allow:
+  fields:
+    chat_id:
+      example: "123456789"
+      selector:
+        text:
+    full:
+      default: false
+      selector:
+        boolean:
+telegram_reject:
+  fields:
+    chat_id:
+      example: "123456789"
+      selector:
+        text:
+telegram_set_access:
+  fields:
+    chat_id:
+      example: "123456789"
+      selector:
+        text:
+    full:
+      required: true
+      selector:
+        boolean:
+telegram_remove:
+  fields:
+    chat_id:
+      example: "123456789"
+      selector:
+        text:
+telegram_refresh:
+stt_probe:
+  fields:
+    path:
+      required: true
+      example: /share/assist_pipeline/…/01_stt-….wav
+      selector:
+        text:
+    model:
+      selector:
+        text:
+    language:
+      selector:
+        text:
+    prompt:
+      selector:
+        text:
+    temperature:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.1
+    gain_db:
+      selector:
+        number:
+          min: -20
+          max: 40
+          step: 1
+addon_guard:
+  fields:
+    check:
+      selector:
+        boolean:
+tts_check:
+tts_reload:
+radio_url:
+  fields:
+    url:
+      required: true
+      example: "http://online.radioroks.ua/RadioROKS_HD"
+      selector:
+        text:
+    player:
+      example: "media_player.panel_ha_speaker"
+      selector:
+        entity:
+          domain: media_player
+    rate:
+      example: 48000
+      selector:
+        select:
+          options: ["16000", "22050", "24000", "32000", "44100", "48000"]
+    channels:
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 2
+telegram_set_notify:
+  fields:
+    chat_id:
+      example: "123456789"
+      selector:
+        text:
+    "on":
+      required: true
+      example: true
+      selector:
+        boolean:
+radio_stations:
+radio_pick:
+  fields:
+    station:
+      example: "рокс"
+      selector:
+        text:
+    step:
+      example: 1
+      selector:
+        number:
+          min: -1
+          max: 1
+          mode: box
+    current:
+      example: "Radio ROKS"
+      selector:
+        text:
+radio_probe:
+  fields:
+    url:
+      required: true
+      example: "http://online.radioroks.ua/RadioROKS"
+      selector:
+        text:
+radio_station_add:
+  fields:
+    name:
+      required: true
+      example: "Radio ROKS"
+      selector:
+        text:
+    url:
+      required: true
+      example: "http://online.radioroks.ua/RadioROKS"
+      selector:
+        text:
+    check:
+      example: true
+      selector:
+        boolean:
+    force:
+      example: false
+      selector:
+        boolean:
+    position:
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 150
+          mode: box
+    aliases:
+      example: "рокс, рок радіо"
+      selector:
+        text:
+radio_station_remove:
+  fields:
+    name:
+      required: true
+      example: "Radio ROKS"
+      selector:
+        text:
+radio_station_move:
+  fields:
+    name:
+      required: true
+      example: "Radio ROKS"
+      selector:
+        text:
+    to:
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 150
+          mode: box
+    step:
+      example: -1
+      selector:
+        number:
+          min: -150
+          max: 150
+          mode: box
+radio_station_update:
+  fields:
+    name:
+      required: true
+      example: "Radio ROKS"
+      selector:
+        text:
+    new_name:
+      example: "Радіо РОКС"
+      selector:
+        text:
+    url:
+      example: "http://online.radioroks.ua/RadioROKS"
+      selector:
+        text:
+    aliases:
+      example: "рокс, рок радіо"
+      selector:
+        text:
+    via:
+      example: "auto"
+      selector:
+        select:
+          options: ["auto", "direct", "ha"]
+    hidden:
+      example: false
+      selector:
+        boolean:
+    check:
+      example: false
+      selector:
+        boolean:
+radio_stations_set:
+  fields:
+    csv:
+      example: "Radio ROKS\thttp://online.radioroks.ua/RadioROKS\t0"
+      selector:
+        text:
+          multiline: true
+    replace:
+      example: false
+      selector:
+        boolean:
+radio_check_all:

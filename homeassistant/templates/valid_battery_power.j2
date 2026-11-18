@@ -1,0 +1,25 @@
+{#- Перевірена потужність батареї, Вт (+ заряд, − розряд). Насамперед — BMS (струм × напруга, точно).
+    Без BMS (панель-міст далеко від батареї чи не вдома) — НЕ сирий показ інвертора: його датчик струму бреше (9,5 доби
+    записів, tools/bms_vs_inverter.py, 13.11): від батареї завищує розряд на ~49 Вт (138 Вт замість 82 при 45 Вт
+    навантаження — «инвертор отдает 137 ват а дом потребляет 43 — это абсурд»), на мережі занижує заряд на ~80 Вт.
+    Від батареї: розряд = 36,2 + 0,9598·L + 0,0000944·L² (L — навантаження на виході інвертора), у межах ±60 Вт від показу
+    інвертора з поправкою +49 Вт. На мережі: −80…0 — спокій (0 Вт), від нуля — заряд = 82,3 + 0,964 × показ.
+    Межі −6000…3500. Файл створює tools/mk_battery_templates.py — правити там. -#}
+{%- macro est(b, v, mode, grid, l) -%}
+{%- if is_number(b) and -6000 <= b | float <= 3500 -%}{{ (b | float) | round(0) | int }}
+{%- elif is_number(v) and -6000 <= v | float <= 3500 -%}
+{%- set p = v | float -%}
+{%- if mode == 'Off-Grid' -%}
+{%- set c = [p + 49, 0] | min -%}
+{%- if is_number(l) -%}
+{%- set w = l | float -%}
+{%- set m = -(36.2 + 0.9598 * w + 0.0000944 * w * w) -%}
+{{ ([[[m, c - 60] | max, c + 60] | min, 0] | min) | round(0) | int }}
+{%- else -%}{{ c | round(0) | int }}{%- endif -%}
+{%- elif grid -%}
+{%- if -80 < p < 0 -%}0{%- elif p >= 0 -%}{{ ([82.3 + 0.964 * p, 3500] | min) | round(0) | int }}{%- else -%}{{ p | round(0) | int }}{%- endif -%}
+{%- else -%}{{ p | round(0) | int }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+{%- set r = est(states('sensor.jk_bms_power'), states('sensor.anenji_4200_protocol_1_battery_power'), states('sensor.anenji_4200_protocol_1_operating_mode'), is_state('binary_sensor.grid_available', 'on'), states('sensor.inverter_load_power')) | trim -%}
+{{ r if r != '' else 0 }}

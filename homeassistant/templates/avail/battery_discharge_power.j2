@@ -1,0 +1,6 @@
+{#- Доступність для sensor.battery_discharge_power: той самий шаблон battery_discharge_power.j2 дав значення. -#}
+{%- set v -%}
+{#- Потужність розряду батареї, Вт; межі 0–6000. -#}
+{%- set p = states('sensor.inv_battery_power') -%}
+{%- if is_number(p) -%}{{ [[-(p | float), 0] | max, 6000] | min | round(0) | int }}{%- else -%}{{ none }}{%- endif -%}
+{%- endset -%}{{ (v | trim) not in ['None', 'none', '', 'unknown', 'unavailable'] }}

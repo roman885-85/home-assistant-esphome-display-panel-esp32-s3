@@ -1,0 +1,16 @@
+{%- set on = is_state('binary_sensor.device_id_3_status', 'on') -%}
+{%- set zones = [1, 2, 3] -%}
+## {{ states('sensor.hob_state') }}
+
+| Що | Зараз |
+|:--|:--|
+{% if on %}| Працює вже | **{{ states('sensor.hob_on_time') }} хв** |
+{% if states('sensor.hob_program') not in ['unknown', 'unavailable'] %}| Програма | **{{ states('sensor.hob_program') }}** |
+{% endif %}{% endif -%}
+{% for z in zones %}{% set t = states('sensor.device_id_3_temperature_zone_' ~ z) %}| Зона {{ z }} | {{ t | int(0) if is_number(t) else '—' }} °C |
+{% endfor -%}
+{% if is_state('binary_sensor.hob_hot', 'on') %}| ⚠️ Поверхня | **гаряча** |
+{% endif -%}
+{#- У hOn «on» = блокування знято (клас «замок»), «off» = блокування діє. -#}
+{% if is_state('binary_sensor.device_id_3_child_lock', 'off') %}| Блокування від дітей | увімкнене |
+{% endif %}

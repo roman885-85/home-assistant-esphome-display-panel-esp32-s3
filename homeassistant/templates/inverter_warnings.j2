@@ -1,0 +1,22 @@
+{#- Попередження інвертора українською, без постійних і порожніх: «PV Low Voltage» (сонячних панелей немає з червня —
+    висить завжди) і «Reserved / Vendor-Specific Warning Bit 0» (службовий біт без опису). Невідомі — як є (англійською).
+    Нічого не лишилось — «немає». -#}
+{%- set src = states('sensor.anenji_4200_protocol_1_warning_details') -%}
+{%- set skip = ['pv low voltage', 'reserved / vendor-specific warning bit 0', 'pv loss', 'pv input low', 'no pv', 'pv low'] -%}
+{%- set tr = {'battery low voltage': 'низька напруга батареї', 'battery low': 'низька напруга батареї', 'battery under voltage': 'низька напруга батареї',
+              'battery over voltage': 'висока напруга батареї', 'battery high voltage': 'висока напруга батареї', 'battery weak': 'батарея слабка',
+              'battery open': 'батарею не під’єднано', 'battery not connected': 'батарею не під’єднано', 'battery disconnected': 'батарею не під’єднано',
+              'over load': 'перевантаження', 'overload': 'перевантаження', 'load over': 'перевантаження',
+              'over temperature': 'перегрів', 'overheat': 'перегрів', 'over temp': 'перегрів', 'high temperature': 'перегрів',
+              'fan locked': 'вентилятор зупинився', 'fan fault': 'несправний вентилятор', 'fan error': 'несправний вентилятор',
+              'line fail': 'немає мережі', 'grid loss': 'немає мережі', 'utility loss': 'немає мережі', 'ac input loss': 'немає мережі',
+              'grid voltage high': 'висока напруга мережі', 'grid voltage low': 'низька напруга мережі', 'grid frequency abnormal': 'частота мережі не в нормі',
+              'eeprom fault': 'збій пам’яті EEPROM', 'power limit': 'обмеження потужності', 'battery equalization': 'вирівнювальний заряд',
+              'bus over voltage': 'висока напруга шини', 'bus under voltage': 'низька напруга шини', 'output short': 'коротке замикання на виході'} -%}
+{%- set ns = namespace(o=[]) -%}
+{%- if src not in ['unknown', 'unavailable', 'none', ''] -%}
+{%- for w in src.split(',') -%}{%- set k = w | trim | lower -%}
+{%- if k and k not in skip -%}{%- set t = tr.get(k, w | trim) -%}{%- if t not in ns.o -%}{%- set ns.o = ns.o + [t] -%}{%- endif -%}{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{{ (ns.o | join(', ') | capitalize) if ns.o else 'немає' }}

@@ -1,0 +1,2 @@
+{#- Потік батарея → дім, Вт: навантаження в режимі від батареї. -#}
+{%- if is_state('sensor.anenji_4200_protocol_1_operating_mode', 'Off-Grid') -%}{{ states('sensor.inverter_load_power') | int(0) }}{%- else -%}0{%- endif -%}

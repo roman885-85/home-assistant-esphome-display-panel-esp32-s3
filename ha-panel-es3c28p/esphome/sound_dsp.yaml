@@ -1,0 +1,427 @@
+# 14.11.2026 (власник: «добавь все настройки звука с радио»): обробка звуку ПОТУЖНОГО РАДІО на панелі — еквалайзер на
+# 10 смуг із пресетами, захист динаміка, віртуальний бас, тонкомпенсація коли тихо. Код обробки — components/duplex_i2s/
+# panel_dsp.* (перенесено з yoDsp.cpp радіо); сторінки меню «Звук» → «Еквалайзер» / «Обробка» — panel_pages.cpp.
+# Діє на радіо; голос помічника й оголошення — без змін. Усе вимкнено (як за замовчуванням) — звук такий, як до 14.11.
+# Налаштування — і в HA (сутності «Еквалайзер …», «Захист динаміка від хрипу», «Віртуальний бас», «Тонкомпенсація …»). Баланс радіо тут не потрібен: динамік один (моно).
+# 15.11 (власник: «делай «Під кімнату»»): поправка під кімнату, як у радіо — панель грає тони й слухає себе мікрофоном
+# (components/duplex_i2s/room_sweep.* — тони й слух у задачі шини, room_tune.* — кроки й поправка). Запуск — меню «Звук» →
+# «Під кімнату» → «Зміряти» або кнопка HA «Під кімнату — зміряти»; ~1 хв тонів, радіо на цей час — пауза. Поправка — ще 10 смуг
+# поверх еквалайзера (room_b), вимикач «Поправка під кімнату».
+
+globals:
+  - id: room_b      # поправка під кімнату, дБ по смугах 31 Гц … 16 кГц (з останнього вдалого заміру)
+    type: std::array<int8_t, 10>
+    restore_value: true
+  - id: room_resume # радіо грало до заміру — увімкнути після
+    type: bool
+    initial_value: 'false'
+  - id: dsp_user    # налаштування обробки людини (останнє dsp_apply) — з них замір бере захист динаміка й повертає їх
+    type: duplex_i2s::DspSettings
+  - id: eq_b        # смуги еквалайзера 31 Гц … 16 кГц, дБ (−12…+12)
+    type: std::array<int8_t, 10>
+    restore_value: true
+  - id: eq_pre      # пресет: 0 свій, 1 рівно, 2 голос, 3 музика, 4 бас, 5 ніч, 6 яскраво, 7 тепло
+    type: int
+    restore_value: true
+    initial_value: '1'
+  - id: eq_applying # застосовую пресет — смуги не перемикають його на «свій»
+    type: bool
+    initial_value: 'false'
+  - id: dsp_vol_seen   # гучність, з якою востаннє рахувалась тонкомпенсація (−1 — ще не рахувалась)
+    type: float
+    initial_value: '-1'
+
+switch:
+  - platform: template
+    id: eq_on
+    name: "Еквалайзер"
+    icon: mdi:equalizer
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: dsp_apply
+    on_turn_off:
+      - script.execute: dsp_apply
+  - platform: template
+    id: room_on
+    name: "Поправка під кімнату"
+    icon: mdi:home-sound-in
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: dsp_apply
+    on_turn_off:
+      - script.execute: dsp_apply
+
+button:
+  - platform: template
+    id: room_btn
+    name: "Під кімнату — зміряти"
+    icon: mdi:waveform
+    entity_category: config
+    on_press:
+      - script.execute: room_measure
+
+text_sensor:
+  - platform: template
+    id: room_status
+    name: "Під кімнату: стан"
+    icon: mdi:home-sound-in
+    entity_category: diagnostic
+
+select:
+  - platform: template
+    id: eq_preset
+    name: "Еквалайзер: пресет"
+    icon: mdi:tune-vertical
+    entity_category: config
+    options: ["свій", "рівно", "голос", "музика", "бас", "ніч", "яскраво", "тепло"]
+    # стан публікує eq_preset_apply / eq_band_set (пресет живе в eq_pre)
+    set_action:
+      - lambda: |-
+          auto i = id(eq_preset).index_of(x);
+          if (i.has_value()) id(eq_preset_apply).execute((int) i.value());
+  - platform: template
+    id: snd_guard
+    name: "Захист динаміка від хрипу"
+    icon: mdi:speaker-off
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["вимк", "м'який", "сильний"]
+    initial_option: "вимк"
+    on_value:
+      - script.execute: dsp_apply
+  - platform: template
+    id: snd_vbass
+    name: "Віртуальний бас"
+    icon: mdi:waveform
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["вимк", "1", "2", "3"]
+    initial_option: "вимк"
+    on_value:
+      - script.execute: dsp_apply
+  - platform: template
+    id: snd_loud
+    name: "Тонкомпенсація на тихій гучності"
+    icon: mdi:ear-hearing
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["вимк", "м'яка", "сильна"]
+    initial_option: "вимк"
+    on_value:
+      - script.execute: dsp_apply
+
+number:
+  # смуги еквалайзера в HA: стан публікує eq_band_set (і з меню, і з HA); значення живуть у eq_b
+  - platform: template
+    id: eq_n0
+    name: "Еквалайзер 31 Гц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(0, (int) lroundf(x));'
+  - platform: template
+    id: eq_n1
+    name: "Еквалайзер 62 Гц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(1, (int) lroundf(x));'
+  - platform: template
+    id: eq_n2
+    name: "Еквалайзер 125 Гц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(2, (int) lroundf(x));'
+  - platform: template
+    id: eq_n3
+    name: "Еквалайзер 250 Гц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(3, (int) lroundf(x));'
+  - platform: template
+    id: eq_n4
+    name: "Еквалайзер 500 Гц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(4, (int) lroundf(x));'
+  - platform: template
+    id: eq_n5
+    name: "Еквалайзер 1 кГц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(5, (int) lroundf(x));'
+  - platform: template
+    id: eq_n6
+    name: "Еквалайзер 2 кГц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(6, (int) lroundf(x));'
+  - platform: template
+    id: eq_n7
+    name: "Еквалайзер 4 кГц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(7, (int) lroundf(x));'
+  - platform: template
+    id: eq_n8
+    name: "Еквалайзер 8 кГц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(8, (int) lroundf(x));'
+  - platform: template
+    id: eq_n9
+    name: "Еквалайзер 16 кГц"
+    icon: mdi:tune-vertical-variant
+    entity_category: config
+    min_value: -12
+    max_value: 12
+    step: 1
+    unit_of_measurement: "dB"
+    mode: slider
+    set_action:
+      - lambda: 'id(eq_band_set).execute(9, (int) lroundf(x));'
+
+script:
+  # смуга b → db (з меню чи з HA): пресет стає «свій», еквалайзер вмикається (як setBand у радіо)
+  - id: eq_band_set
+    mode: queued
+    max_runs: 12
+    parameters:
+      b: int
+      db: int
+    then:
+      - lambda: |-
+          if (b < 0 || b > 9) return;
+          if (db > 12) db = 12;
+          if (db < -12) db = -12;
+          id(eq_b)[b] = (int8_t) db;
+          if (!id(eq_applying) && id(eq_pre) != 0) {
+            id(eq_pre) = 0;
+            id(eq_preset).publish_state("свій");
+          }
+          number::Number *const N[] = {id(eq_n0), id(eq_n1), id(eq_n2), id(eq_n3), id(eq_n4), id(eq_n5), id(eq_n6), id(eq_n7),
+                                       id(eq_n8), id(eq_n9)};
+          N[b]->publish_state((float) db);
+          if (id(eq_applying)) return;                   // пресет: перерахунок — один раз у кінці
+          if (!id(eq_on).state) id(eq_on).turn_on();     // turn_on сам перерахує обробку
+          else id(dsp_apply).execute();
+  # пресет i (0 — «свій»: смуги лишаються); вмикає еквалайзер (як applyPreset у радіо)
+  - id: eq_preset_apply
+    mode: queued
+    max_runs: 4
+    parameters:
+      i: int
+    then:
+      - lambda: |-
+          if (i < 0 || i >= duplex_i2s::EQ_PRESETS) return;
+          id(eq_pre) = i;
+          static const char *const P[] = {"свій", "рівно", "голос", "музика", "бас", "ніч", "яскраво", "тепло"};
+          id(eq_preset).publish_state(P[i]);
+          if (i > 0) {
+            id(eq_applying) = true;
+            for (int b = 0; b < 10; b++) id(eq_band_set).execute(b, (int) duplex_i2s::PanelDsp::PRESET[i][b]);
+            id(eq_applying) = false;
+          }
+          if (!id(eq_on).state) id(eq_on).turn_on();
+          id(dsp_apply).execute();
+  # налаштування → обробка (коефіцієнти рахує головний цикл; задача звуку бере їх із наступного блоку)
+  - id: dsp_apply
+    mode: restart
+    then:
+      - lambda: |-
+          duplex_i2s::DspSettings s;
+          for (int b = 0; b < 10; b++) s.eq[b] = id(eq_b)[b];
+          s.eq_on = id(eq_on).state;
+          auto ix = [](select::Select *x) -> uint8_t { auto i = x->active_index(); return i.has_value() ? (uint8_t) i.value() : 0; };
+          s.guard = ix(id(snd_guard));
+          s.vbass = ix(id(snd_vbass));
+          s.loud = ix(id(snd_loud));
+          for (int b = 0; b < 10; b++) s.room[b] = id(room_b)[b];   // 15.11: поправка під кімнату
+          s.room_on = id(room_on).state;
+          // тонкомпенсація: наскільки тихіше за повну. Гучність плеєра 0…1 іде в кодек як 0,45…0,78 його шкали (voice_duplex:
+          // volume_min/max), регістр ES8311 = частка × 255, 0xBF = 0 дБ, крок 0,5 дБ; радіо ще й тихіше своєю гучністю (p/100)²
+          const float v = id(panel_media)->volume;
+          id(dsp_vol_seen) = v;
+          const float reg = (0.45f + v * (0.78f - 0.45f)) * 255.0f;
+          float att = (191.0f - reg) * 0.5f;
+          if (att < 0) att = 0;
+          const float p = id(set_radio_vol).state;
+          if (!std::isnan(p) && p > 0) att += -40.0f * log10f(p / 100.0f);
+          s.att_db = att;
+          id(dsp_user) = s;
+          // 15.11: поки йде замір кімнати, обробку тримає він (рівно + поправка, що перевіряється); налаштування людини
+          // застосуються, щойно замір скінчиться (інтервал нижче знову кличе dsp_apply)
+          if (id(spk).room().busy()) {
+            ESP_LOGI("dsp", "обробка: іде замір кімнати — нові налаштування після нього");
+            return;
+          }
+          id(spk).dsp().configure(s);
+          ESP_LOGI("dsp", "обробка: %s; еквалайзер %s (%s), захист %u, бас %u, тонкомпенсація %u (тихіше на %.0f дБ), кімната %s, запас %.1f дБ",
+                   id(spk).dsp().active() ? "діє на радіо" : "вимкнена (звук повз)", s.eq_on ? "увімк" : "вимк",
+                   id(eq_preset).current_option().c_str(), (unsigned) s.guard, (unsigned) s.vbass, (unsigned) s.loud, att,
+                   s.room_on ? "увімк" : "вимк", id(spk).dsp().max_boost_db());
+  # 15.11 «Під кімнату»: замір (друге натискання — «Зупинити»). Радіо на цей час — пауза, потім далі; тони йдуть повз плеєр
+  - id: room_measure
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return id(spk).room().busy();
+          then:
+            - lambda: |-
+                ESP_LOGI("room", "під кімнату: зупинити");
+                id(spk).room().abort();
+          else:
+            - lambda: |-
+                id(room_resume) = id(radio_on);
+                ESP_LOGI("room", "під кімнату: почато%s", id(radio_on) ? " (радіо — на паузу)" : "");
+            - if:
+                condition:
+                  lambda: return id(radio_on);
+                then:
+                  - script.execute: radio_off
+            - script.execute: amp_on
+            - lambda: |-
+                const char *w = id(spk).room().start(id(dsp_user), millis());
+                if (w != nullptr) {
+                  ESP_LOGW("room", "під кімнату: %s", w);
+                  id(room_status).publish_state(std::string("не вийшло: ") + w);
+                  if (id(room_resume)) {
+                    id(room_resume) = false;
+                    id(radio_resume).execute();
+                  }
+                }
+
+interval:
+  # гучність плеєра змінили (панель, HA, голос) — тонкомпенсація під нову гучність (лише коли вона ввімкнена)
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (id(snd_loud).active_index().value_or(0) == 0) return;
+          const float v = id(panel_media)->volume;
+          if (fabsf(v - id(dsp_vol_seen)) >= 0.02f) id(dsp_apply).execute();
+  # 15.11 «Під кімнату»: забрати результат заміру (поправка → room_b, вимикач), повернути радіо; стан — у HA
+  - interval: 500ms
+    then:
+      - lambda: |-
+          auto &r = id(spk).room();
+          int8_t rb[10];
+          bool on = false, ok = false;
+          if (r.take(rb, on, ok)) {
+            bool applied = false;
+            if (ok) {
+              for (int b = 0; b < 10; b++) id(room_b)[b] = rb[b];
+              if (id(room_on).state != on) {
+                id(room_on).publish_state(on);   // on_turn_on/off вимикача самі кличуть dsp_apply
+                applied = true;
+              }
+            }
+            if (!applied) id(dsp_apply).execute();   // перерахунок обробки — раз (кожен коштує десятки мс головного циклу)
+            id(amp_sync).execute();
+            if (id(room_resume)) {
+              id(room_resume) = false;
+              id(radio_resume).execute();
+            }
+          }
+          static std::string last;
+          std::string s;
+          const int st = r.state();
+          if (st == 1 || st == 2) {
+            s = str_sprintf("%s… %u %%", r.msg(), (unsigned) (r.progress() / 10 * 10));
+          } else if (st == 3) {
+            s = r.msg();
+          } else if (st == 4) {
+            s = std::string("не вийшло: ") + r.msg();
+          } else {
+            bool any = false;
+            for (int b = 0; b < 10; b++) any = any || id(room_b)[b] != 0;
+            s = any ? "зміряно раніше" : "ще не міряли";
+          }
+          if (s != last) {
+            last = s;
+            id(room_status).publish_state(s);
+          }
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            // стан сутностей HA — зі збереженого (смуги й пресет живуть у globals)
+            number::Number *const N[] = {id(eq_n0), id(eq_n1), id(eq_n2), id(eq_n3), id(eq_n4), id(eq_n5), id(eq_n6), id(eq_n7),
+                                         id(eq_n8), id(eq_n9)};
+            for (int b = 0; b < 10; b++) N[b]->publish_state((float) id(eq_b)[b]);
+            static const char *const P[] = {"свій", "рівно", "голос", "музика", "бас", "ніч", "яскраво", "тепло"};
+            const int i = id(eq_pre);
+            id(eq_preset).publish_state(P[(i >= 0 && i < 8) ? i : 0]);
+            // 15.11 «Під кімнату»: підсилення мікрофона на час заміру — регістр 0x16 кодека ES8311 (кроки 0…7 = 0…42 дБ,
+            // те саме, що пише сам компонент es8311). Наприкінці — 0xFF: чутливість людини («Чутливість мікрофона»,
+            // скрипт mic_apply), а не стала 42 дБ (так було в першій збірці: власник має 36 дБ)
+            id(spk).room().mic_gain = [](uint8_t step) {
+              if (step > 7) {
+                id(mic_apply).execute();
+                return;
+              }
+              id(codec)->write_byte(0x16, step);
+            };
+            id(spk).room().mic_gain_normal = 0xFF;
+        - script.execute: dsp_apply

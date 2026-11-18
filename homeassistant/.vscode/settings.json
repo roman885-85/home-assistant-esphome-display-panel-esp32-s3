@@ -1,0 +1,10 @@
+{
+  // Теги Home Assistant у YAML
+  "yaml.customTags": ["!secret scalar", "!include scalar", "!include_dir_list scalar", "!include_dir_named scalar",
+                      "!include_dir_merge_list scalar", "!include_dir_merge_named scalar", "!input scalar", "!env_var scalar"],
+  "files.encoding": "utf8",
+  "files.eol": "\n",
+  "files.watcherExclude": { "**/backups/**": true, "**/.venv-*/**": true, "**/voice_test_cache/**": true },
+  "search.exclude": { "backups": true, ".venv-whisper": true, ".venv-tts": true, "voice_test_cache": true, "**/*.pdf": true },
+  "[python]": { "editor.tabSize": 4 }
+}

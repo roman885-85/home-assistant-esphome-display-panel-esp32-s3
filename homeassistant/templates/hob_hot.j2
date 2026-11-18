@@ -1,0 +1,2 @@
+{#- Гаряча поверхня: будь-яка зона понад 50 °C. -#}
+{{ ['sensor.device_id_3_temperature_zone_1', 'sensor.device_id_3_temperature_zone_2', 'sensor.device_id_3_temperature_zone_3'] | map('states') | select('is_number') | map('float') | select('>', 50) | list | count > 0 }}

@@ -1,0 +1,4 @@
+{#- Доступність для sensor.bms_errors: BMS на зв'язку й надсилає список помилок. Обрив Bluetooth компонент JK BMS
+    позначає текстом «Offline» (а числа — «невідомо»): це не помилка BMS, а зв'язок, про нього — окреме сповіщення
+    через 15 хв (notify_bms_link). 04.11 о 08:03 «Offline» на 2,5 хв дав хибне «BMS: Offline … напруга 0.0 В». -#}
+{{ states('sensor.jk_bms_errors') not in ['unavailable', 'unknown', 'Offline'] and is_state('binary_sensor.jk_bms_online_status', 'on') }}

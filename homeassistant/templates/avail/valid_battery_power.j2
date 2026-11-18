@@ -1,0 +1,18 @@
+{#- Доступність для sensor.inv_battery_power: той самий розрахунок дав значення (є BMS або показ інвертора). Файл створює tools/mk_battery_templates.py. -#}
+{%- macro est(b, v, mode, grid, l) -%}
+{%- if is_number(b) and -6000 <= b | float <= 3500 -%}{{ (b | float) | round(0) | int }}
+{%- elif is_number(v) and -6000 <= v | float <= 3500 -%}
+{%- set p = v | float -%}
+{%- if mode == 'Off-Grid' -%}
+{%- set c = [p + 49, 0] | min -%}
+{%- if is_number(l) -%}
+{%- set w = l | float -%}
+{%- set m = -(36.2 + 0.9598 * w + 0.0000944 * w * w) -%}
+{{ ([[[m, c - 60] | max, c + 60] | min, 0] | min) | round(0) | int }}
+{%- else -%}{{ c | round(0) | int }}{%- endif -%}
+{%- elif grid -%}
+{%- if -80 < p < 0 -%}0{%- elif p >= 0 -%}{{ ([82.3 + 0.964 * p, 3500] | min) | round(0) | int }}{%- else -%}{{ p | round(0) | int }}{%- endif -%}
+{%- else -%}{{ p | round(0) | int }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+{{ (est(states('sensor.jk_bms_power'), states('sensor.anenji_4200_protocol_1_battery_power'), states('sensor.anenji_4200_protocol_1_operating_mode'), is_state('binary_sensor.grid_available', 'on'), states('sensor.inverter_load_power')) | trim) != '' }}

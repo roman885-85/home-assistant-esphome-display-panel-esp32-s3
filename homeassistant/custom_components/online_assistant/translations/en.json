@@ -1,0 +1,245 @@
+{
+  "title": "Online assistant",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Online assistant",
+        "description": "LLM conversation agent (OpenAI-compatible services).",
+        "data": {
+          "provider": "Service (language model)",
+          "api_key": "API key",
+          "model": "Model (empty = service default)",
+          "url": "Service URL (custom only)",
+          "fallback_free": "Fall back to the free service if the keyed one fails",
+          "control": "Allow controlling devices (experimental)",
+          "prompt": "Instructions",
+          "max_chars": "Max spoken answer, characters",
+          "max_tokens": "Max model answer, tokens",
+          "temperature": "Temperature",
+          "timeout": "Timeout, seconds"
+        }
+      }
+    },
+    "error": {
+      "need_key": "This service needs an API key.",
+      "need_url": "Set URL and model for a custom service.",
+      "cannot_connect": "The service did not answer or the key is invalid."
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Online assistant",
+        "data": {
+          "provider": "Service (language model)",
+          "api_key": "API key",
+          "model": "Model (empty = service default)",
+          "url": "Service URL (custom only)",
+          "fallback_free": "Fall back to the free service if the keyed one fails",
+          "control": "Allow controlling devices (experimental)",
+          "prompt": "Instructions",
+          "max_chars": "Max spoken answer, characters",
+          "max_tokens": "Max model answer, tokens",
+          "temperature": "Temperature",
+          "timeout": "Timeout, seconds"
+        }
+      }
+    },
+    "error": {
+      "need_key": "This service needs an API key.",
+      "need_url": "Set URL and model for a custom service.",
+      "cannot_connect": "The service did not answer or the key is invalid."
+    }
+  },
+  "services": {
+    "reminder_parse": {
+      "name": "Parse reminder",
+      "description": "“in 10 minutes take the kettle off” → when and what to remind.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "What was said after “remind”."
+        }
+      }
+    },
+    "voice_history": {
+      "name": "Voice history",
+      "description": "What was recognized (S2P / Groq) and what the assistant answered — latest entries.",
+      "fields": {
+        "count": {
+          "name": "Count",
+          "description": "How many latest entries."
+        }
+      }
+    },
+    "start_reauth": {
+      "name": "Start re-authentication",
+      "description": "Starts a re-authentication flow for a config entry.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry",
+          "description": "Config entry id."
+        },
+        "domain": {
+          "name": "Integration",
+          "description": "All entries of this integration, e.g. samsungtv."
+        }
+      }
+    },
+    "tv_state": {
+      "name": "TV: state",
+      "description": "Source, channel, volume and mute read from the TV."
+    },
+    "tv_source": {
+      "name": "TV: source",
+      "description": "Switch source with verification."
+    },
+    "tv_channel": {
+      "name": "TV: channel",
+      "description": "Channel by number with verification and retry."
+    },
+    "tv_keys": {
+      "name": "TV: keys",
+      "description": "Remote keys; check: change verifies the channel changed."
+    },
+    "telegram_allow": {
+      "name": "Telegram: allow access",
+      "description": "Allow a person to use the bot (no number — the latest request). Full access — like the owner; otherwise view and questions only.",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "Empty — the latest request."
+        },
+        "full": {
+          "name": "Full access",
+          "description": "On — can control the home like the owner."
+        }
+      }
+    },
+    "telegram_reject": {
+      "name": "Telegram: reject request",
+      "description": "Reject the access request (no number — the latest request).",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "Empty — the latest request."
+        }
+      }
+    },
+    "telegram_set_access": {
+      "name": "Telegram: change access",
+      "description": "View-only or full access (no number — the person picked in the list).",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "Empty — the picked person."
+        },
+        "full": {
+          "name": "Full access",
+          "description": "On — full, off — view-only."
+        }
+      }
+    },
+    "telegram_remove": {
+      "name": "Telegram: remove access",
+      "description": "Remove a person from the allowed chats (no number — the picked person).",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "Empty — the picked person."
+        }
+      }
+    },
+    "telegram_refresh": {
+      "name": "Telegram: refresh list",
+      "description": "Re-read who has access to the bot."
+    },
+    "stt_probe": {
+      "name": "Speech recognition: probe a recording",
+      "description": "Transcribe a pipeline recording with a chosen Groq model (for comparison; does not change live recognition).",
+      "fields": {
+        "path": {
+          "name": "Recording",
+          "description": "WAV under /share/assist_pipeline or /config/dbg."
+        },
+        "model": {
+          "name": "Model",
+          "description": "Groq model; empty — the live one."
+        },
+        "language": {
+          "name": "Language",
+          "description": "ru or uk; empty — auto."
+        },
+        "prompt": {
+          "name": "Prompt",
+          "description": "Empty — the live prompt."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "Default 0."
+        },
+        "gain_db": {
+          "name": "Gain, dB",
+          "description": "Amplify the recording before recognition."
+        }
+      }
+    },
+    "addon_guard": {
+      "name": "Voice: Speech-to-Phrase memory guard",
+      "description": "Guard status: memory used by the Speech-to-Phrase add-on, number of checks and restarts. The guard restarts the add-on when it takes more than 600 MB (normally ~235 MB) so that Home Assistant does not run out of memory.",
+      "fields": {
+        "check": {
+          "name": "Check now",
+          "description": "Measure memory right away instead of waiting for the next check (every 5 min)."
+        }
+      }
+    },
+    "tts_check": {
+      "name": "Voice: reliable synthesis self-check",
+      "description": "Read-only: checks the edge-tts library, the reliable Edge voice entity, the stock Edge TTS (fallback), the switch and the pipeline functions the integration uses to restore the stock voice when the reliable one fails to load. Changes nothing."
+    },
+    "tts_reload": {
+      "name": "Voice: reload the synthesis core",
+      "description": "Reloads the reliable synthesis core (edgesynth.py: text splitting rules, time limits, hedging) without restarting Home Assistant. If the new file has an error, the previous core keeps working. Returns the version before and after."
+    },
+    "radio_url": {
+      "name": "Radio: stream address for the panel",
+      "description": "Home Assistant transcodes a non-MP3 station (AAC, HLS, playlist) to MP3 48 kHz mono with the same proxy that prepares audio for ESPHome speakers. Returns an address the panel opens as a plain stream.",
+      "fields": {
+        "url": {
+          "name": "Station address",
+          "description": "http:// or https://"
+        },
+        "player": {
+          "name": "Panel player",
+          "description": "Defaults to media_player.panel_ha_speaker."
+        },
+        "rate": {
+          "name": "Sample rate, Hz",
+          "description": "Defaults to 48000, the panel bus rate."
+        },
+        "channels": {
+          "name": "Channels",
+          "description": "Defaults to 1 (the panel has one speaker)."
+        }
+      }
+    },
+    "telegram_set_notify": {
+      "name": "Telegram: notifications for a person",
+      "description": "Whether a person with bot access receives home notifications (default: everyone). Without a chat id, the person picked in the list.",
+      "fields": {
+        "chat_id": {
+          "name": "Chat id",
+          "description": "Optional."
+        },
+        "on": {
+          "name": "Send",
+          "description": "True to send, false for no notifications."
+        }
+      }
+    }
+  }
+}

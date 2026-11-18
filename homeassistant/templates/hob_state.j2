@@ -1,0 +1,6 @@
+{#- Стан плити словами. -#}
+{%- set st = states('binary_sensor.device_id_3_status') -%}
+{%- if st in ['unavailable', 'unknown'] -%}Немає зв’язку
+{%- elif st == 'on' -%}{%- set p = states('sensor.hob_program') -%}{{ 'Працює: ' ~ p if p not in ['unknown', 'unavailable', 'None', ''] else 'Працює' }}
+{%- elif is_state('binary_sensor.hob_hot', 'on') -%}Вимкнена, поверхня ще гаряча
+{%- else -%}Вимкнена{%- endif -%}

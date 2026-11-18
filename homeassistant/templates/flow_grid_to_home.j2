@@ -1,0 +1,7 @@
+{#- Потік мережа → квартира, Вт: усе споживання квартири, коли є мережа (лінії поза інвертором і вихід інвертора,
+    якщо він не працює від батареї). Без мережі — 0. -#}
+{%- if is_state('binary_sensor.grid_available', 'on') -%}
+{%- set other = [states('sensor.grid_import_power') | float(0) - states('sensor.inv_grid_power') | float(0), 0] | max -%}
+{%- set inv = 0 if is_state('sensor.anenji_4200_protocol_1_operating_mode', 'Off-Grid') else states('sensor.inverter_load_power') | float(0) -%}
+{{ (other + inv) | round(0) | int }}
+{%- else -%}0{%- endif -%}
