@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ha_ws import token, UA
 from voices import EDGE   # 13.11 (Т115): рушій голосів Edge — один на все (tools/voices.py)
 
-L = os.environ.get("HA_URL", "http://192.168.1.35:8123")   # поза домом — HA_URL=https://ha.example.com (13.11)
+L = os.environ.get("HA_URL", "http://homeassistant.local:8123")   # поза домом — HA_URL=https://ha.example.com (13.11)
 # назва конвеєра (як у select.panel_ha_assistant) → [рушій, мова, голос, ім'я для фрази]
 VOICES = {
     "Поліна (Edge, укр., найкраща якість)": [EDGE, "uk-UA", "uk-UA-PolinaNeural", "Поліна"],

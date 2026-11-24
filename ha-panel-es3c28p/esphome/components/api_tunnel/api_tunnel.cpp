@@ -44,7 +44,7 @@ std::string ApiTunnel::rewrite_url(const std::string &url) const {
   return this->ha_remote_ + url.substr(this->ha_local_.size());
 }
 
-// «http://192.168.1.35:8123/» → «192.168.1.35:8123»: без схеми, шляху, пробілів
+// «http://homeassistant.local:8123/» → «homeassistant.local:8123»: без схеми, шляху, пробілів
 static std::string host_part(std::string s) {
   while (!s.empty() && (s.back() == ' ' || s.back() == '/')) s.pop_back();
   while (!s.empty() && s.front() == ' ') s.erase(0, 1);
@@ -93,7 +93,7 @@ bool ApiTunnel::has_secret() const {
 
 void ApiTunnel::setup() {
   global_tunnel = this;
-  // звук із HA (відповіді, сповіщення): поза домом адреса 192.168.1.35 недосяжна — підмінюємо на зовнішню
+  // звук із HA (відповіді, сповіщення): поза домом адреса homeassistant.local недосяжна — підмінюємо на зовнішню
   audio::audio_url_hook = [](const std::string &u) -> std::string { return global_tunnel ? global_tunnel->rewrite_url(u) : u; };
   // TLS (поза домом) — у задачі; її буфери mbedTLS ідуть у PSRAM (sdkconfig MBEDTLS_EXTERNAL_MEM_ALLOC)
   // 10.11: стек (7 КБ) — у PSRAM: поза домом внутрішньої пам'яті бракувало на нові з'єднання (звук із HA через TLS)
@@ -117,7 +117,7 @@ void ApiTunnel::loop() {
 
 void ApiTunnel::task_(void *arg) { static_cast<ApiTunnel *>(arg)->run_(); }
 
-// Чи досяжний HA по локальній адресі (ha_local_: http://192.168.1.35:8123). Три невдачі поспіль (≈1 хв) — «локального
+// Чи досяжний HA по локальній адресі (ha_local_: http://homeassistant.local:8123). Три невдачі поспіль (≈1 хв) — «локального
 // немає» → канал через інтернет; перша вдача — знову напряму.
 // 10.11 (власник з іншої мережі: «подключения не происходит»): там теж 192.168.1.x, а пристрою .35 немає — ARP без
 // відповіді, і БЛОКУЮЧИЙ connect висів хвилинами (SO_SNDTIMEO у lwIP на connect не діє). Задача каналу стояла: рукопожаття

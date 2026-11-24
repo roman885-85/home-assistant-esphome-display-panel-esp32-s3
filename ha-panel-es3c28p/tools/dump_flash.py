@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Повна копія флешу ESP32-S3 через USB-Serial/JTAG на цьому Mac: одне підключення esptool, читання шматками,
+"""Повна копія флешу ESP32-S3 через USB-Serial/JTAG на комп'ютері: одне підключення esptool, читання шматками,
 повтор шматка з перепідключенням при збої. dump_flash.py <MAC> <файл> [розмір шматка, байт] [скільки байт]"""
 import glob, hashlib, sys, time
 import esptool

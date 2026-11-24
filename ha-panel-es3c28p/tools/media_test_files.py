@@ -5,7 +5,7 @@
 Лише свої вигадані тексти й тони — нічого чужого на карту власника.
 
   /usr/bin/python3 tools/media_test_files.py build          — файли в tools/media_test/build/
-  /usr/bin/python3 tools/media_test_files.py push IP        — на карту панелі по мережі (тимчасовий HTTP на Mac, «sd get» через HA):
+  /usr/bin/python3 tools/media_test_files.py push IP        — на карту панелі по мережі (тимчасовий HTTP на комп'ютері, «sd get» через HA):
                                                               /Аудіокниги/Перевірка/…, /Музика/Перевірка/…"""
 import json, os, subprocess, sys, threading, time, http.server, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))

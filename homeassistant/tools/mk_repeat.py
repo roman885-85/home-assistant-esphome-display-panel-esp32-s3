@@ -17,7 +17,7 @@ from ha_ws import token, UA
 from mk_voice_demo import VOICES, DEFAULT
 from voices import speak
 
-L = os.environ.get("HA_URL", "http://192.168.1.35:8123")   # поза домом — HA_URL=https://ha.example.com
+L = os.environ.get("HA_URL", "http://homeassistant.local:8123")   # поза домом — HA_URL=https://ha.example.com
 
 
 def rest(method, path, body=None):

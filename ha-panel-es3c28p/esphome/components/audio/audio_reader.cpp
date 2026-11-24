@@ -118,7 +118,7 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
   this->t_open_ms_ = millis();
   this->t_first_logged_ = false;
 
-  // панель поза домом: адресу HA (192.168.1.35) не видно — api_tunnel підмінює на зовнішню (06.11)
+  // панель поза домом: адресу HA (homeassistant.local) не видно — api_tunnel підмінює на зовнішню (06.11)
   const std::string url = audio_url_hook != nullptr ? audio_url_hook(uri) : uri;
   esp_http_client_config_t client_config = {};
 

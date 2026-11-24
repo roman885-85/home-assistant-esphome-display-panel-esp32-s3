@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 """Вимовний прохід відповідей мовної моделі (custom_components/online_assistant/speak.py): абревіатури, одиниці, скорочені
-слова (13.11, Т107) — на Mac, без HA. Як це ЗВУЧИТЬ — окремо: voice_rec/audit_1112/sent_check.py (синтез → розпізнавання).
+слова (13.11, Т107) — на комп'ютері, без HA. Як це ЗВУЧИТЬ — окремо: voice_rec/audit_1112/sent_check.py (синтез → розпізнавання).
   /usr/bin/python3 tools/tests/speak_abbr_test.py"""
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("speak", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "custom_components",

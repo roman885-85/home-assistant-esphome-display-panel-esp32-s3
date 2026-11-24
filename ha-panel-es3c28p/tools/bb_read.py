@@ -7,14 +7,14 @@
   /usr/bin/python3 tools/bb_read.py IP_панелі "події"              — лише події дня (до 80)
   /usr/bin/python3 tools/bb_read.py IP_панелі "2026-11-17 події"   — інший день
 
-Журнал — tools/log_lan.py (панель і Mac в одній мережі; звіряє MAC), команда «sd bb …» — через HA
+Журнал — tools/log_lan.py (панель і комп'ютер в одній мережі; звіряє MAC), команда «sd bb …» — через HA
 (esphome.ha_panel_ui_cmd): спершу локальна адреса HA, не відповідає — зовнішня (як HA_URL у ha_ws.py). Друкує лише рядки
 карти «[sd]» від команди до «кінець виводу». Прошивка панелі — від 18.11 14:09:37 (вивід по рядку з паузою, без втрат)."""
 import json, os, socket, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HA_TOOLS = os.path.expanduser("~/Documents/homeassistant/tools")
-HA_LOCAL = "http://192.168.1.35:8123"
+HA_LOCAL = "http://homeassistant.local:8123"
 HA_REMOTE = "https://ha.example.com"
 
 
@@ -22,7 +22,7 @@ def ha_url():
     if os.environ.get("HA_URL"):
         return os.environ["HA_URL"]
     try:
-        socket.create_connection(("192.168.1.35", 8123), timeout=2).close()
+        socket.create_connection(("homeassistant.local", 8123), timeout=2).close()
         return HA_LOCAL
     except OSError:
         return HA_REMOTE

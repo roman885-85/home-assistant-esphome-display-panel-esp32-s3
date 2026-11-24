@@ -9,7 +9,7 @@
 
   /usr/bin/python3 tools/voice_pack.py build                 — синтез (з кешем) і пакет tools/voice_pack/build/voice.pvp
   /usr/bin/python3 tools/voice_pack.py demo "now h14 m35 . bat p87"   — зразок так, як складе панель (WAV + MP3 поруч)
-  /usr/bin/python3 tools/voice_pack.py push IP_панелі         — віддати пакет панелі: тимчасовий HTTP на цьому Mac (порт
+  /usr/bin/python3 tools/voice_pack.py push IP_панелі         — віддати пакет панелі: тимчасовий HTTP на комп'ютері (порт
                                                                 8766) + команда «voice get …» через HA; чекає кінця в журналі
 
 Числа — словами, у потрібному роді (Edge цифру перед «хвилиною/годиною» читає в чоловічому роді — див. say_pass.py);

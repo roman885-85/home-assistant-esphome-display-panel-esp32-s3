@@ -6,7 +6,7 @@
   tools/mk_test_clips.py          (токен HA — ~/.ha-token; лише системний /usr/bin/python3 бачить локальну мережу)"""
 import json, math, os, struct, subprocess, sys, tempfile, urllib.request
 
-HA_URL = os.environ.get("HA_URL", "http://192.168.1.35:8123")
+HA_URL = os.environ.get("HA_URL", "http://homeassistant.local:8123")
 UA = "panel-test-clips"
 OUT = os.path.expanduser("~/Documents/ha-panel-es3c28p/esphome/test_clips.h")
 CLIPS = [  # (ім'я, текст, мова, голос)

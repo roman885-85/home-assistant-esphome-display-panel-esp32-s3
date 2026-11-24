@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Збирання прошивки панелі — однаково на macOS, Linux і Windows (те саме, що tools/build.sh на Mac).
+"""Збирання прошивки панелі — однаково на macOS, Linux і Windows (те саме, що tools/build.sh на комп'ютері).
 
   python3 tools/build.py              — зібрати esphome/ha-panel.yaml
   python3 tools/build.py --clean      — зібрати з нуля (після оновлення ESPHome чи дивних помилок збирання)

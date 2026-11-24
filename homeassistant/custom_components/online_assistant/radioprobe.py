@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Перевірка радіостанції: чи відповідає, який у неї звук і чи зіграє його панель сама (14.11, каталог станцій).
 
-Чистий Python без Home Assistant — тим самим кодом користується tools/mk_radio.py на Mac.
+Чистий Python без Home Assistant — тим самим кодом користується tools/mk_radio.py на комп'ютері.
 
 probe(url) → {"ok", "codec", "rate", "channels", "kbps", "via", "note", "status", "ctype", "first_ms", "bytes", "icy_name",
               "final" (справжня адреса потоку, якщо дали плейлист .pls/.m3u або була переадресація)}

@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перевірка синтезу з межами часу (custom_components/online_assistant/edgesynth.py) на Mac, без HA й без інтернету:
+"""Перевірка синтезу з межами часу (custom_components/online_assistant/edgesynth.py) на комп'ютері, без HA й без інтернету:
 сервіс Edge замінено заглушкою, що вміє зависати, обриватись, мовчати й обрізати звук без помилки.
   .venv-tts/bin/python tools/tests/edgesynth_test.py        (Python 3.10+; системний 3.9 не годиться)"""
 import asyncio, importlib.util, os, sys, time

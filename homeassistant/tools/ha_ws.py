@@ -6,13 +6,13 @@
   /usr/bin/python3 ha_ws.py --file команди.json      # масив команд, відповіді — масивом
   /usr/bin/python3 ha_ws.py --sub '{"type": "subscribe_events"}' --seconds 10
 
-Токен — з ~/.ha-token (chmod 600) або змінної HA_TOKEN. Адреса — HA_URL (типово http://192.168.1.35:8123; поза домом — https://ha.example.com).
+Токен — з ~/.ha-token (chmod 600) або змінної HA_TOKEN. Адреса — HA_URL (типово http://homeassistant.local:8123; поза домом — https://ha.example.com).
 Увага: на macOS лише системний /usr/bin/python3 бачить локальну мережу (python.org-версія дає «No route to host»).
 """
 import base64, json, os, socket, struct, sys, time
 from urllib.parse import urlparse
 
-HA_URL = os.environ.get("HA_URL", "http://192.168.1.35:8123")
+HA_URL = os.environ.get("HA_URL", "http://homeassistant.local:8123")
 
 def token():
     t = os.environ.get("HA_TOKEN")

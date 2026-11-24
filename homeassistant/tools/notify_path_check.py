@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 """Шлях голосового сповіщення БЕЗ звуку на панелі (13.11): адреса синтезу зі script.notify_send → HA готує звук так
-само, як для панелі (media_source/resolve_media) → звук качається на Mac і перевіряється. Нічого не звучить і не змінюється.
+само, як для панелі (media_source/resolve_media) → звук качається на комп'ютері і перевіряється. Нічого не звучить і не змінюється.
   [HA_URL=…] tools/notify_path_check.py ["текст сповіщення"]"""
 import json, os, re, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

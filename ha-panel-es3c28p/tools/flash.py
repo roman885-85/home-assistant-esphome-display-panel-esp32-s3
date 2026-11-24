@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Прошивка панелі по USB — однаково на macOS, Linux і Windows (на Mac є ще tools/flash.sh — те саме).
+"""Прошивка панелі по USB — однаково на macOS, Linux і Windows (на комп'ютері є ще tools/flash.sh — те саме).
 
   python3 tools/flash.py                  — записати зібрану прошивку (esphome/.esphome/build/…/firmware.factory.bin)
   python3 tools/flash.py --image ФАЙЛ     — записати інший образ (напр. готовий release/ha-panel.factory.bin)

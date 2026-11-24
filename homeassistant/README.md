@@ -54,7 +54,7 @@
 ```bash
 git clone https://github.com/roman885-85/home-assistant-esphome-display-panel-esp32-s3 ~/Documents/ha-public && ln -s ~/Documents/ha-public/homeassistant ~/Documents/homeassistant
 # токен HA: профіль → Безпека → Довгострокові токени → у файл ~/.ha-token (chmod 600)
-export HA_URL=http://<адреса HA>:8123          # типово http://192.168.1.35:8123; поза домом — зовнішня адреса
+export HA_URL=http://<адреса HA>:8123          # типово http://homeassistant.local:8123; поза домом — зовнішня адреса
 /usr/bin/python3 tools/audit.py                 # macOS: системний Python (доступ до локальної мережі); інакше python3
 ```
 

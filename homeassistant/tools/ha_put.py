@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 """Покласти файли в /config HA без браузера: інтеграція Downloader (каталог /config) забирає їх з тимчасового
-HTTP-сервера на цьому Mac (порт 8767, лише на час викладки) і пише в підкаталог.
+HTTP-сервера на комп'ютері (порт 8767, лише на час викладки) і пише в підкаталог.
 
   ha_put.py КАТАЛОГ_У_HA файл [файл…]          — напр. ha_put.py custom_components/online_assistant api.py
   ha_put.py --tree ЛОКАЛЬНИЙ_КАТАЛОГ КАТАЛОГ_У_HA  — увесь каталог (без __pycache__), підкаталоги зберігаються
@@ -22,7 +22,7 @@ PORT = 8767
 def my_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("192.168.1.35", 8123))
+        s.connect(("homeassistant.local", 8123))
         return s.getsockname()[0]
     finally:
         s.close()

@@ -3,8 +3,8 @@
 """Оновлення прошивки панелі через HA, без USB (власник 07.11: «реализуй прошивку и обновление по сети без юсб через ha»).
 
 Кладе зібрану прошивку в HA: /config/www/panel_ota/firmware.ota.bin і manifest.json. Файли HA забирає сам інтеграцією
-Downloader з тимчасового сервера на цьому Mac (порт 8766, лише на час викладки). Панель раз на 30 хв читає
-http://192.168.1.35:8123/local/panel_ota/manifest.json; у HA сутність «Прошивка» (Панель HA) показує нову версію —
+Downloader з тимчасового сервера на комп'ютері (порт 8766, лише на час викладки). Панель раз на 30 хв читає
+http://homeassistant.local:8123/local/panel_ota/manifest.json; у HA сутність «Прошивка» (Панель HA) показує нову версію —
 «Встановити» (або --install звідси). Версія — час збирання (той самий рядок повертає прошивка, components/http_request).
 
   publish_ota.py ["що нового"]            — викласти (панель побачить за ≤30 хв або одразу після --check)
@@ -28,7 +28,7 @@ import urllib.request
 sys.path.insert(0, os.path.expanduser("~/Documents/homeassistant/tools"))
 from ha_ws import token, UA  # noqa: E402
 
-HA = "http://192.168.1.35:8123"
+HA = "http://homeassistant.local:8123"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "esphome/.esphome/build/ha-panel")
 OTA_BIN = os.path.join(BUILD, "build/firmware.ota.bin")
@@ -58,7 +58,7 @@ def build_time():
 def my_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("192.168.1.35", 8123))
+        s.connect(("homeassistant.local", 8123))
         return s.getsockname()[0]
     finally:
         s.close()

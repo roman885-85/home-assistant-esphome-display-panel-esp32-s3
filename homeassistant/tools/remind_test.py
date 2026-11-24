@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перевірка розбору нагадувань (custom_components/online_assistant/remind.py) на Mac, без HA."""
+"""Перевірка розбору нагадувань (custom_components/online_assistant/remind.py) на комп'ютері, без HA."""
 import importlib.util, os, sys
 from datetime import datetime, timedelta
 spec = importlib.util.spec_from_file_location("remind", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

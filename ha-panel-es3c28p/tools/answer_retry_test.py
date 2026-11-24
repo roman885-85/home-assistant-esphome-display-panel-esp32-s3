@@ -16,8 +16,8 @@ MP = "media_player.panel_ha_speaker"
 msg = f"Перевірка повтору відповіді номер {random.randint(10, 99)}. Голос дійшов з другої спроби."
 body = {"engine_id": "tts.edge_tts_service_edge_tts", "message": msg, "language": "uk-UA", "options": {"voice": "uk-UA-PolinaNeural"}, "cache": True}
 r = json.loads(urllib.request.urlopen(urllib.request.Request(ha_ws.HA_URL + "/api/tts_get_url", data=json.dumps(body).encode(), method="POST", headers=H), timeout=60).read())
-good = "http://192.168.1.35:8123" + urlparse(r["url"]).path
-bad = "http://192.168.1.35:1/nothing.mp3"
+good = "http://homeassistant.local:8123" + urlparse(r["url"]).path
+bad = "http://homeassistant.local:1/nothing.mp3"
 vol0 = st(MP)["attributes"].get("volume_level")
 svc("media_player", "volume_set", {"entity_id": MP, "volume_level": 0.15}); time.sleep(1.5)
 try:

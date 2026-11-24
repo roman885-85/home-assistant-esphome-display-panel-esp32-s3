@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перезапуск HA для нового коду custom_components — безпечно (Mac удома; поза домом — scratch-варіант ha_restart_remote).
+"""Перезапуск HA для нового коду custom_components — безпечно (комп'ютер удома; поза домом — scratch-варіант ha_restart_remote).
 
   tools/ha_restart_safe.py [--any-alarm]
 

@@ -1,4 +1,4 @@
-"""Розбір відповіді YASNO для однієї черги — без HA (перевіряється на Mac: tools/outage_test.py)."""
+"""Розбір відповіді YASNO для однієї черги — без HA (перевіряється на комп'ютері: tools/outage_test.py)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta

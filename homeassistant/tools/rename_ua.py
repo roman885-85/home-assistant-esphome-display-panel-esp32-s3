@@ -9,7 +9,7 @@ W = "sensor.washing_machine_"
 WB = "binary_sensor.washing_machine_"
 NAMES = {
     "binary_sensor.files_connected": "Тека копій на роутері: підключено",
-    "binary_sensor.keenetic_gateway_wan_status": "Роутер: інтернет (WAN)",
+    "binary_sensor.router_wan_status": "Роутер: інтернет (WAN)",
     A + "air": "Повітряна тривога (Дніпро)", A + "artillery": "Загроза артобстрілу (Дніпро)",
     A + "chemical": "Хімічна загроза (Дніпро)", A + "urban_fights": "Вуличні бої (Дніпро)", A + "nuclear": "Радіаційна загроза (Дніпро)",
     WB + "child_lock": "Пральна машина: блокування від дітей", WB + "door_lock": "Пральна машина: замок дверцят",
@@ -29,7 +29,7 @@ NAMES = {
     "sensor.files_syno_volume_2_volume_used": "files_syno: том 2 зайнято",
     "sensor.home_assistant_core_cpu_percent": "Сервер HA: процесор", "sensor.home_assistant_core_memory_percent": "Сервер HA: пам'ять",
     "sensor.home_assistant_host_disk_free": "Сервер HA: вільно на диску", "sensor.home_assistant_host_disk_used": "Сервер HA: зайнято на диску",
-    "sensor.keenetic_gateway_download_speed": "Роутер: отримання", "sensor.keenetic_gateway_upload_speed": "Роутер: передавання",
+    "sensor.router_download_speed": "Роутер: отримання", "sensor.router_upload_speed": "Роутер: передавання",
     "weather.forecast_home_assistant": "Погода",   # картка погоди писала «Forecast Квартира»
 }
 ha = HA()

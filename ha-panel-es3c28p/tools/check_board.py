@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Перевірка, що до Mac підключена саме потрібна плата (за MAC). Код виходу 0 — та, 3 — інша, 2 — немає порту."""
+"""Перевірка, що до комп'ютера підключена саме потрібна плата (за MAC). Код виходу 0 — та, 3 — інша, 2 — немає порту."""
 import glob, re, subprocess, sys
 WANT = sys.argv[1].lower() if len(sys.argv) > 1 else "aa:bb:cc:dd:ee:05"
 ports = sorted(glob.glob("/dev/cu.usbmodem*"))

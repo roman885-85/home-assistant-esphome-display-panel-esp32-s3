@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перезапуск HA, коли Mac ПОЗА ДОМОМ і HA видно лише через зовнішню адресу (тунель Cloudflare).
+"""Перезапуск HA, коли комп'ютер ПОЗА ДОМОМ і HA видно лише через зовнішню адресу (тунель Cloudflare).
 
   HA_URL=https://ha.example.com tools/ha_restart_remote.py [--any-alarm]
 

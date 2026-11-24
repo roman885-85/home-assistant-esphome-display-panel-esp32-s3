@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Команди в терміналі доповнення «Terminal & SSH» (core_ssh) через ingress HA — коли Mac поза домом і HA
-не може сам забрати файли з Mac (ha_put.py), а доступ є лише через зовнішню адресу (Cloudflare).
+"""Команди в терміналі доповнення «Terminal & SSH» (core_ssh) через ingress HA — коли комп'ютер поза домом і HA
+не може сам забрати файли з комп'ютера (ha_put.py), а доступ є лише через зовнішню адресу (Cloudflare).
 
   HA_URL=https://ha.example.com ha_term.py --peek            — показати, що зараз на екрані терміналу
   HA_URL=… ha_term.py --cmd 'команда' [--wait 20] [--until ТЕКСТ]       — набрати команду, показати вивід

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ha_ws import token, UA
 from voices import speak
 
-L = os.environ.get("HA_URL", "http://192.168.1.35:8123")   # поза домом — HA_URL=https://ha.example.com (13.11)
+L = os.environ.get("HA_URL", "http://homeassistant.local:8123")   # поза домом — HA_URL=https://ha.example.com (13.11)
 AUTO = {
     "alias": "Таймер панелі: час вийшов",
     "description": "Голосом на панель, коли таймер (голосова команда «таймер на N хвилин») закінчився; дзвінок і вікно — сама панель.",

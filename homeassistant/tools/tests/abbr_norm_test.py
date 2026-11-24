@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перевірка переписування скорочень у командах (custom_components/online_assistant/abbr.py) — на Mac, без HA.
+"""Перевірка переписування скорочень у командах (custom_components/online_assistant/abbr.py) — на комп'ютері, без HA.
   /usr/bin/python3 tools/tests/abbr_norm_test.py
 Чи бере переписане місцевий розбір HA — окремо: tools/intent_probe.py voice_rec/audit_1112/abbr_norm.txt (без виконання)."""
 import importlib.util, os, sys

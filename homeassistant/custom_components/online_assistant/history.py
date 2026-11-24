@@ -2,7 +2,7 @@
 (Speech-to-Phrase / Groq / Whisper), що відповів онлайн-помічник і яким шляхом. Журнал конвеєра HA живе лише в пам'яті
 й зникає з кожним перезапуском HA (09.11 так загубилась фраза власника 09:33) — тут останні 400 записів у сховищі HA
 (.storage/online_assistant.voice_history), переживають перезапуск. Читає служба online_assistant.voice_history
-(tools/voice_history.py на Mac)."""
+(tools/voice_history.py на комп'ютері)."""
 from __future__ import annotations
 
 from typing import Any

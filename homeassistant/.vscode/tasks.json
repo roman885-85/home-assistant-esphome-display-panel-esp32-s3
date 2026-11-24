@@ -1,5 +1,5 @@
 {
-  // Задачі: Terminal → Run Task… Інструментам потрібні адреса HA (змінна HA_URL, типово http://192.168.1.35:8123)
+  // Задачі: Terminal → Run Task… Інструментам потрібні адреса HA (змінна HA_URL, типово http://homeassistant.local:8123)
   // і токен у ~/.ha-token (див. docs/ВСТАНОВЛЕННЯ.md). На macOS — системний /usr/bin/python3 (доступ до локальної мережі).
   "version": "2.0.0",
   "tasks": [

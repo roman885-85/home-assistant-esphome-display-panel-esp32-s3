@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha_ws
 from ha_ws import token, UA
 
-L = "http://192.168.1.35:8123"
+L = "http://homeassistant.local:8123"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 

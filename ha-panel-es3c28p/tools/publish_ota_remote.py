@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Оновлення панелі через HA, коли цей Mac НЕ в домашній мережі (11.11; publish_ota.py віддає файли з Mac у локальній мережі —
+"""Оновлення панелі через HA, коли цей комп'ютер НЕ в домашній мережі (11.11; publish_ota.py віддає файли з комп'ютера у локальній мережі —
 HA їх тоді не дістане). Прошивка — завантаженням у теку медіа HA (/api/media_source/local_source/upload, як «Завантажити»
 в медіа-браузері), далі терміналом HA (tools/ha_term.py ~/Documents/homeassistant) — у /config/www/panel_ota (архів, index,
 latest, manifest — та сама будова, що в publish_ota.py), звірка md5, «Перевірити оновлення» й, з --install, встановлення.

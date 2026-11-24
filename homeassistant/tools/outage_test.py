@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Перевірка розбору графіка YASNO на Mac (без HA): custom_components/outage_schedule/schedule.py на справжніх даних
+"""Перевірка розбору графіка YASNO на комп'ютері (без HA): custom_components/outage_schedule/schedule.py на справжніх даних
 і на штучних випадках (відключення через північ, «можливо», графік не оприлюднено, аварійні).
   tools/outage_test.py [файл.json черга]"""
 import importlib.util

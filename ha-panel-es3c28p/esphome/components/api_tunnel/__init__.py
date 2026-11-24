@@ -16,10 +16,10 @@ ApiTunnel = ns.class_("ApiTunnel", cg.Component)
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(ApiTunnel),
-        cv.Required("url_home"): cv.string,      # ws://192.168.1.35:8123/api/panel_tunnel
+        cv.Required("url_home"): cv.string,      # ws://homeassistant.local:8123/api/panel_tunnel
         cv.Required("url_remote"): cv.string,    # wss://ha.example.com/api/panel_tunnel
         cv.Required("secret"): cv.string,
-        cv.Required("ha_local"): cv.string,      # http://192.168.1.35:8123 — так HA дає адреси звуку
+        cv.Required("ha_local"): cv.string,      # http://homeassistant.local:8123 — так HA дає адреси звуку
         cv.Required("ha_remote"): cv.string,     # https://ha.example.com
         cv.Optional("api_port", default=6053): cv.port,
     }

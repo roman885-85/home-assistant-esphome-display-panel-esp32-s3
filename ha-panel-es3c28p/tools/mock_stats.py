@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""Макет сторінки «Споживання» на Mac (панель без USB — знімка матриці немає): ті самі шрифти (Roboto 500 14/16, Montserrat
+"""Макет сторінки «Споживання» на комп'ютері (панель без USB — знімка матриці немає): ті самі шрифти (Roboto 500 14/16, Montserrat
 700 20), кольори й координати, що в pui_draw.cpp; дані — з HA (input_text.panel_energy_days). Наближено (згладжування
 шрифтів ESPHome інше), але розкладку й читабельність видно.
   mock_stats.py old|new вихід.png [вибраний_день 0..6]"""
@@ -16,7 +16,7 @@ C = dict(BG=(0x0E, 0x12, 0x16), BAR=(0x16, 0x1C, 0x22), CARD=(0x1C, 0x24, 0x2C),
          TG=(0x7F, 0xB8, 0xE6), TB=(0xF7, 0xC4, 0x6C))
 T = open(os.path.expanduser("~/.ha-token")).read().strip()
 def st(e):
-    return json.load(urllib.request.urlopen(urllib.request.Request("http://192.168.1.35:8123/api/states/" + e, headers={"Authorization": "Bearer " + T}), timeout=20))
+    return json.load(urllib.request.urlopen(urllib.request.Request("http://homeassistant.local:8123/api/states/" + e, headers={"Authorization": "Bearer " + T}), timeout=20))
 raw = st("input_text.panel_energy_days")["state"]
 days = []
 for part in raw.split(";"):

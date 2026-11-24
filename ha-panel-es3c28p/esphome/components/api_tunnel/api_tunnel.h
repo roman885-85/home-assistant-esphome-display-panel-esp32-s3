@@ -21,11 +21,11 @@ class ApiTunnel : public Component {
   void set_secret(const std::string &s) { secret_ = s; }
   void set_ha(const std::string &local, const std::string &remote) { ha_local_ = local; ha_remote_ = remote; }
   // 10.11 (власник: «для удаленного подключения дисплейной панели должны быть настройки, чтобы данный проект можно было
-  // сделать и для другого ha»): адреси й секрет — з налаштувань (меню панелі й HA), не з прошивки. local — «192.168.1.35:8123»
+  // сделать и для другого ha»): адреси й секрет — з налаштувань (меню панелі й HA), не з прошивки. local — «homeassistant.local:8123»
   // (порт типово 8123), remote — «ha.example.com» (https); схема й шлях, якщо вписані, відкидаються. Змінити можна
   // будь-коли: поточний сеанс закривається, і канал піднімається вже з новими.
   void configure(const std::string &local, const std::string &remote, const std::string &secret);
-  std::string local_hostport() const;    // «192.168.1.35:8123»
+  std::string local_hostport() const;    // «homeassistant.local:8123»
   std::string remote_host() const;       // «ha.example.com»
   bool has_secret() const;
   void set_api_port(uint16_t p) { api_port_ = p; }
