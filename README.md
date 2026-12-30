@@ -1,5 +1,7 @@
 # Home Assistant + ESPHome touch display wall panel (ESP32-S3) — smart home with inverter, JK BMS battery and Ukrainian voice assistant
 
+[☕ Пригостити автора кавою · Buy the author a coffee](https://ko-fi.com/romanbarakov)
+
 **English summary.** A complete, working smart-home setup: a **2.8″ ESP32-S3 touch display wall panel** (board
 ES3C28P) running **ESPHome** with custom components (own fast renderer without LVGL, menus, full-duplex audio with
 echo cancellation, SD card, deep sleep on low battery), and the **Home Assistant** side: off-grid/backup power
